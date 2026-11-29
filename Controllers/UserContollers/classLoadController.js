@@ -73,7 +73,7 @@ const getClassLoad = async (req, res) => {
       User.find({ role: "student" })
         .select("mode onlineSection batchTime englishBatch hindiBatch englishAccess hindiAccess")
         .lean(),
-      User.find({ role: "teacher" }).select("name language teacherStage teacherSection").lean(),
+      User.find({ role: "teacher", teacherSection: { $not: /^club$/i } }).select("name language teacherStage teacherSection").lean(),
     ]);
 
     const load = summarizeLoad(students, req.query.exclude);

@@ -72,6 +72,7 @@ const trainersFor = async ({ mode, language, stage, section }) => {
   const find = (st) =>
     User.find({
       role: "teacher",
+      teacherSection: { $not: /^club$/i }, // 🗣 club trainers get no class requests
       mode,
       language,
       teacherStage: { $regex: `^stage\\s*${stageNo(st)}$`, $options: "i" },

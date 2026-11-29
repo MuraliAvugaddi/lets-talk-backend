@@ -85,7 +85,7 @@ const announce = (req, payload) => {
 const enrich = async (merges) => {
   if (!merges.length) return merges;
   const [trainers, counts] = await Promise.all([
-    User.find({ role: "teacher", language: LANGUAGE }).select("name teacherStage").lean(),
+    User.find({ role: "teacher", language: LANGUAGE, teacherSection: { $not: /^club$/i } }).select("name teacherStage").lean(),
     (async () => {
       const out = {};
       for (const g of [...new Set(merges.map((m) => m.guestStage))]) {

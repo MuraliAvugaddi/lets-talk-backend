@@ -60,7 +60,7 @@ const enrich = async (merges) => {
   if (!merges.length) return merges;
   const stages = [...new Set(merges.map((m) => m.stage))];
   const [trainers, counts] = await Promise.all([
-    User.find({ role: "teacher", language: LANGUAGE, teacherStage: { $in: stages } })
+    User.find({ role: "teacher", language: LANGUAGE, teacherStage: { $in: stages }, teacherSection: { $not: /^club$/i } })
       .select("name teacherStage teacherSection mode")
       .lean(),
     (async () => {

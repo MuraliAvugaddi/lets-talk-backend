@@ -20,9 +20,18 @@ const { normStage, isValidId } = require("../../utils/normalize");
 const PDF_MAX = 40 * 1024 * 1024; // 40 MB before compression
 const LANGS = { english: "English", hindi: "Hindi" };
 const cleanLang = (v) => LANGS[String(v || "").trim().toLowerCase()] || null;
-const cleanDay = (v) => {
+const cleanDay = (v, max = 60) => {
   const n = parseInt(String(v || "").replace(/[^0-9]/g, ""), 10);
-  return n >= 1 && n <= 60 ? n : null;
+  return n >= 1 && n <= max ? n : null;
+};
+
+// 📅 English Stage 5 / 6 / 7 are month-wise: Month 1 → Day 1 …
+const MONTHS = { English: { stage5: 3, stage6: 3, stage7: 2 }, Hindi: {} };
+const MONTH_DAYS = 31;
+const monthsFor = (language, stage) => (MONTHS[language] && MONTHS[language][stage]) || 0;
+const cleanMonth = (v, max) => {
+  const n = parseInt(String(v || "").replace(/[^0-9]/g, ""), 10);
+  return n >= 1 && n <= max ? n : null;
 };
 const safeSigned = (publicId) => {
   try {
@@ -35,6 +44,7 @@ const view = (m) => ({
   id: String(m._id),
   language: m.language,
   stage: m.stage,
+  month: m.month || 0,
   day: m.day,
   title: m.title || "",
   subtitle: m.subtitle || "",
@@ -50,7 +60,7 @@ let cache = null; // { at, rows }
 const CACHE_MS = 30 * 1000;
 const allRows = async () => {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.rows;
-  const rows = await StudyMaterial.find({}).sort({ language: 1, stage: 1, day: 1 }).lean();
+  const rows = await StudyMaterial.find({}).sort({ language: 1, stage: 1, month: 1, day: 1 }).lean();
   cache = { at: Date.now(), rows };
   return rows;
 };
@@ -74,7 +84,7 @@ const listMaterials = async (req, res) => {
     if (language) rows = rows.filter((m) => m.language === language);
     if (stage) rows = rows.filter((m) => m.stage === stage);
     res.set("Cache-Control", "no-store");
-    res.status(200).json({ success: true, materials: rows.map(view) });
+    res.status(200).json({ success: true, materials: rows.map(view), months: MONTHS });
   } catch (error) {
     console.error("List Materials Error:", error);
     res.status(500).json({ message: "Server Error" });
@@ -86,26 +96,29 @@ const uploadMaterial = async (req, res) => {
   try {
     const language = cleanLang(req.body.language);
     const stage = normStage(req.body.stage);
-    const day = cleanDay(req.body.day);
+    const months = monthsFor(language, stage);
+    const month = months ? cleanMonth(req.body.month, months) : 0;
+    const day = cleanDay(req.body.day, months ? MONTH_DAYS : 60);
     const title = String(req.body.title || "").trim().slice(0, 120);
     const subtitle = String(req.body.subtitle || "").trim().slice(0, 160);
     const file = req.file;
 
     if (!language) return res.status(400).json({ message: "Choose English or Hindi." });
     if (!stage) return res.status(400).json({ message: "Choose a stage (1–7)." });
-    if (!day) return res.status(400).json({ message: "Day must be a number from 1 to 60." });
+    if (months && !month) return res.status(400).json({ message: `Choose the month (1–${months}) for ${language} Stage ${stage.replace("stage", "")}.` });
+    if (!day) return res.status(400).json({ message: `Day must be a number from 1 to ${months ? MONTH_DAYS : 60}.` });
     if (!file || !file.buffer || !file.buffer.length) return res.status(400).json({ message: "Choose a PDF file." });
     if (file.buffer.slice(0, 5).toString() !== "%PDF-") return res.status(400).json({ message: "This file is not a PDF." });
     if (file.buffer.length > PDF_MAX) return res.status(400).json({ message: "PDF too large (max 40 MB)." });
 
     // 🗜 compress in the middle (only when it really gets smaller)
     const { buffer, compressed } = await compressPdf(file.buffer);
-    const name = `${language.toLowerCase()}_${stage}_day${day}`;
+    const name = `${language.toLowerCase()}_${stage}${month ? `_m${month}` : ""}_day${day}`;
     const up = await uploadMaterialPdf(buffer, name);
 
-    const old = await StudyMaterial.findOne({ language, stage, day }).lean();
+    const old = await StudyMaterial.findOne({ language, stage, month, day }).lean();
     const doc = await StudyMaterial.findOneAndUpdate(
-      { language, stage, day },
+      { language, stage, month, day },
       {
         $set: {
           title: title || (old && old.title) || `Day ${day}`,
@@ -118,20 +131,20 @@ const uploadMaterial = async (req, res) => {
           uploadedByName: req.user ? req.user.name || "" : "",
         },
         $inc: { version: 1 },
-        $setOnInsert: { language, stage, day },
+        $setOnInsert: { language, stage, month, day },
       },
       { upsert: true, returnDocument: "after" }
     ).lean();
     // first upload: $inc 0 → 1 • replace: version + 1 (phones see the new version)
 
     if (old && old.publicId && old.publicId !== up.publicId) deleteFromCloudinary(old.publicId, "raw");
-    changed(req, { action: old ? "updated" : "added", language, stage, day });
+    changed(req, { action: old ? "updated" : "added", language, stage, month, day });
 
     const saved = file.buffer.length - up.bytes;
     res.status(200).json({
       success: true,
       message:
-        `${language} Stage ${stage.replace("stage", "")} • Day ${day} ${old ? "updated" : "added"}.` +
+        `${language} Stage ${stage.replace("stage", "")}${month ? ` • Month ${month}` : ""} • Day ${day} ${old ? "updated" : "added"}.` +
         (compressed && saved > 0 ? ` Compressed ${Math.round((saved / file.buffer.length) * 100)}% smaller.` : ""),
       material: view(doc),
       compressed,
@@ -175,4 +188,4 @@ const deleteMaterial = async (req, res) => {
   }
 };
 
-module.exports = { listMaterials, uploadMaterial, renameMaterial, deleteMaterial, _internal: { cleanDay, cleanLang } };
+module.exports = { listMaterials, uploadMaterial, renameMaterial, deleteMaterial, MONTHS, _internal: { cleanDay, cleanLang, monthsFor, cleanMonth } };

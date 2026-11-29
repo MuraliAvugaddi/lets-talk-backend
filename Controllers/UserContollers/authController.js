@@ -1,3 +1,4 @@
+const { isClubSection, CLUB_SECTION } = require("../../utils/club");
 const bcrypt = require("bcryptjs");
 const User = require("../../Models/users");
 const FeeHistory = require("../../Models/feeHistory");
@@ -36,6 +37,15 @@ const stageAccess = require("../../utils/stageAccess");
 const { sideOfRole, appSide, sideFilter } = require("../../utils/accountSide"); // 👥 student + trainer on one number
 
 const cleanPhone = (phone) => String(phone || "").replace(/\D/g, "").slice(-10);
+
+/** 🌍 login / reset: { countryCode, number } (new apps) or { phone } → 10-digit login phone */
+const loginPhone = (body) => {
+  if (body && body.countryCode) {
+    const p = require("../../utils/phoneCountry").fromParts(body.countryCode, body.number || body.phone);
+    if (p) return p.key;
+  }
+  return cleanPhone(body && body.phone);
+};
 
 // Old accounts may have the phone saved as typed ("+91...", "91...", "98765...")
 const phoneCandidates = (raw) => {
@@ -121,7 +131,12 @@ const resetMonthlyFeesForNewMonth = async () => {
 const registerUser = async (req, res) => {
   try {
     const { name, password, mode, onlineSection, language, role, teacherStage, teacherSection, batchTime } = req.body;
-    const phone = cleanPhone(req.body.phone);
+    // 🌍 new apps: countryCode + number typed → 10-digit login phone (see utils/phoneCountry.js)
+    const intl = req.body.countryCode ? require("../../utils/phoneCountry").fromParts(req.body.countryCode, req.body.number || req.body.phone) : null;
+    if (req.body.countryCode && !intl) {
+      return res.status(400).json({ message: "Enter a valid mobile number for the selected country." });
+    }
+    const phone = intl ? intl.key : cleanPhone(req.body.phone);
 
     if (!name || !String(name).trim() || phone.length !== 10 || !password) {
       return res.status(400).json({ message: "Please provide name, a 10-digit phone number, and password." });
@@ -164,7 +179,7 @@ const registerUser = async (req, res) => {
     // 👥 a trainer may ALSO have a student account on the same number (and the other way round),
     //    but never two students or two staff accounts on one number
     const side = sideOfRole(requestedRole);
-    const userExists = await User.findOne({ phone: { $in: phoneCandidates(req.body.phone) }, ...sideFilter(side) })
+    const userExists = await User.findOne({ phone: { $in: phoneCandidates(phone) }, ...sideFilter(side) })
       .select("_id")
       .lean();
     if (userExists) {
@@ -180,13 +195,16 @@ const registerUser = async (req, res) => {
     const user = await User.create({
       name: String(name).trim(),
       phone,
+      countryCode: intl ? intl.cc : "91",
+      phoneNational: intl ? intl.number : phone,
       password: hashedPassword,
-      mode: normMode(mode) || "online",
+      mode: isClubSection(teacherSection) && requestedRole === "teacher" ? "online" : normMode(mode) || "online",
       onlineSection: normSection(onlineSection || "A"),
       language: normLanguage(language) || "English",
       role: requestedRole,
       teacherStage: normStage(teacherStage) || "stage1",
-      teacherSection: requestedRole === "student" ? "None" : normSection(teacherSection),
+      teacherSection:
+        requestedRole === "student" ? "None" : isClubSection(teacherSection) ? CLUB_SECTION : normSection(teacherSection),
       batchTime: requestedRole === "student" ? normBatch(batchTime) || "" : "",
       englishAccess: emptyAccessMap(),
       hindiAccess: emptyAccessMap(),
@@ -229,14 +247,14 @@ const pickLogin = (matching, side) => {
 
 const loginUser = async (req, res) => {
   try {
-    const phone = cleanPhone(req.body.phone);
+    const phone = loginPhone(req.body);
     const { password } = req.body;
     if (!phone || !password) {
       return res.status(400).json({ message: "Please provide phone and password" });
     }
 
     // 👥 one number can have a student AND a trainer account → pick the one for this app
-    const accounts = await User.find({ phone: { $in: phoneCandidates(req.body.phone) } });
+    const accounts = await User.find({ phone: { $in: phoneCandidates(req.body.countryCode ? phone : req.body.phone) } });
     const matching = [];
     for (const a of accounts) {
       if (await bcrypt.compare(String(password), a.password)) matching.push(a);
@@ -275,7 +293,7 @@ const loginUser = async (req, res) => {
 const resetPassword = async (req, res) => {
   try {
     const { newPassword, idToken, otpToken } = req.body;
-    const phone = cleanPhone(req.body.phone);
+    const phone = loginPhone(req.body);
 
     if (!phone || !newPassword) {
       return res.status(400).json({ message: "Phone and new password are required" });
@@ -300,7 +318,7 @@ const resetPassword = async (req, res) => {
     // 👥 student + trainer on one number: student app → student account only, trainer app → staff only.
     //    Old app (no "app") → every account on this (OTP-verified) number.
     const side = appSide(req);
-    const all = await User.find({ phone: { $in: phoneCandidates(req.body.phone) } });
+    const all = await User.find({ phone: { $in: phoneCandidates(req.body.countryCode ? phone : req.body.phone) } });
     let users = side ? all.filter((u) => sideOfRole(u.role) === side) : all;
     if (!users.length) users = all;
     if (!users.length) return res.status(404).json({ message: "User not found" });

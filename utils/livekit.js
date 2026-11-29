@@ -86,9 +86,16 @@ const closeRoom = async (name) => {
 // observer = admin/principal silently listening: hidden from everyone, cannot speak
 // observer + speak = admin talks: mic allowed, NOT hidden (LiveKit only sends the voice
 //   of visible people) — the trainer & student apps still never show "observer_…" people
-const joinToken = async ({ userId, name, room, staff, observer = false, speak = false }) => {
+// 👀 Every admin phone / laptop gets its OWN observer identity
+//   (observer_<userId>_<random>), so 3–5 admins — even on the same admin
+//   login — can listen to the same class together. With one shared identity
+//   LiveKit threw the first admin out when the second one joined.
+const observerIdentity = (userId) =>
+  `observer_${String(userId)}_${require("crypto").randomBytes(3).toString("hex")}`;
+
+const joinToken = async ({ userId, name, room, staff, observer = false, speak = false, identity = "" }) => {
   const at = new AccessToken(process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET, {
-    identity: observer ? `observer_${String(userId)}` : String(userId),
+    identity: observer ? identity || observerIdentity(userId) : String(userId),
     name: name || "User",
     metadata: JSON.stringify({ role: observer ? "observer" : staff ? "admin" : "user" }), // apps read "admin" = trainer
     ttl: "6h",
@@ -112,8 +119,17 @@ const joinToken = async ({ userId, name, room, staff, observer = false, speak = 
 //               apps never SHOW "observer_…" people (no name, no photo, no count).
 //               (hidden must be off while talking, or LiveKit doesn't send the voice)
 // speak=false → fully hidden again, mic removed
-const setObserverSpeaking = (room, userId, name, speak) =>
-  rooms().updateParticipant(room, `observer_${String(userId)}`, {
+const setObserverSpeaking = async (room, userId, name, speak, identity = "") => {
+  let id = String(identity || "");
+  const mine = `observer_${String(userId)}`;
+  if (!id.startsWith(mine)) {
+    // old app: find this admin's observer in the room
+    const list = await rooms().listParticipants(room);
+    const p = (list || []).find((x) => x.identity === mine || String(x.identity).startsWith(`${mine}_`));
+    if (!p) throw new Error("participant not found");
+    id = p.identity;
+  }
+  return rooms().updateParticipant(room, id, {
     name: name || "Admin",
     metadata: JSON.stringify({ role: "observer" }),
     permission: {
@@ -125,6 +141,13 @@ const setObserverSpeaking = (room, userId, name, speak) =>
       hidden: !speak,
     },
   });
+};
+
+// ---------- 👀 how many admins are listening in this room ----------
+const countObservers = async (room) => {
+  const list = await rooms().listParticipants(room);
+  return (list || []).filter((p) => String(p.identity).startsWith("observer_")).length;
+};
 
 // ---------- 🔍 who is in the room and who is sending sound (admin check) ----------
 const roomCheck = async (room) => {
@@ -195,6 +218,7 @@ module.exports = {
   closeRoom,
   joinToken,
   listLiveRooms,
+  countObservers,
   setRoomState,
   removeUser,
   muteUsers,

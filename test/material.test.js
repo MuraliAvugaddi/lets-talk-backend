@@ -56,7 +56,7 @@ const call = (fn, req) =>
 
 test("material: upload, replace (version 2, old file deleted), list by stage, rejects non-PDF", async () => {
   const a = await call(ctrl.uploadMaterial, {
-    body: { language: "english", stage: "Stage 6", day: "Day 1", title: "Intro" },
+    body: { language: "english", stage: "Stage 6", month: "1", day: "Day 1", title: "Intro" },
     file: { buffer: PDF, originalname: "a.pdf" },
   });
   assert.equal(a.code, 200);
@@ -64,7 +64,7 @@ test("material: upload, replace (version 2, old file deleted), list by stage, re
   assert.equal(a.body.material.stage, "stage6");
 
   const b = await call(ctrl.uploadMaterial, {
-    body: { language: "English", stage: "stage6", day: "1" },
+    body: { language: "English", stage: "stage6", month: "1", day: "1" },
     file: { buffer: PDF, originalname: "b.pdf" },
   });
   assert.equal(b.body.material.version, 2);
@@ -81,12 +81,12 @@ test("material: upload, replace (version 2, old file deleted), list by stage, re
   assert.equal(all.body.materials.length, 2);
 
   const bad = await call(ctrl.uploadMaterial, {
-    body: { language: "English", stage: "stage6", day: "2" },
+    body: { language: "English", stage: "stage6", month: "1", day: "2" },
     file: { buffer: Buffer.from("hello not a pdf"), originalname: "x.pdf" },
   });
   assert.equal(bad.code, 400);
   const badDay = await call(ctrl.uploadMaterial, {
-    body: { language: "English", stage: "stage6", day: "99" },
+    body: { language: "English", stage: "stage6", month: "1", day: "99" },
     file: { buffer: PDF },
   });
   assert.equal(badDay.code, 400);

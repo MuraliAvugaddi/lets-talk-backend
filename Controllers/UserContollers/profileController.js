@@ -12,6 +12,7 @@
 // Admin / manager
 //   PUT    /api/admin/staff/:id       { name, phone, password, language, mode, teacherStage, teacherSection }
 // =====================================================
+const { isClubSection, CLUB_SECTION } = require("../../utils/club");
 const bcrypt = require("bcryptjs");
 const User = require("../../Models/users");
 const { verifyOtpToken } = require("./otpController");
@@ -155,8 +156,14 @@ const updateStaff = async (req, res) => {
       const stage = req.body.teacherStage !== undefined ? normStage(req.body.teacherStage) : null;
       if (stage) staff.teacherStage = stage;
       if (req.body.teacherSection !== undefined) {
-        staff.teacherSection =
-          staff.language === "English" && staff.mode === "online" ? normSection(req.body.teacherSection) : "None";
+        if (isClubSection(req.body.teacherSection)) {
+          // 🗣 club trainer: one club per language + stage, always online, no section
+          staff.teacherSection = CLUB_SECTION;
+          staff.mode = "online";
+        } else {
+          staff.teacherSection =
+            staff.language === "English" && staff.mode === "online" ? normSection(req.body.teacherSection) : "None";
+        }
       }
     }
     await staff.save();

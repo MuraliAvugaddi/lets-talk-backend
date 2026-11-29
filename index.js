@@ -107,7 +107,8 @@ app.use("/api/materials", materialRoutes); // 📚 study material PDFs (admin up
 app.use("/api/stage-messages", stageMessageRoutes); // 📨 admin → messages for one stage / online / offline
 app.use("/api/requests", classRequestRoutes); // 🙋 student → trainer → manager requests
 app.use("/api/class-mode", classModeRoutes); // 🌧 rain day / 🎙 principal class
-app.use("/api/rtc", rtcRoutes); // 🎧 LiveKit audio classes (own server)
+app.use("/api/rtc", rtcRoutes);
+app.use("/api/clubs", require("./Routes/UserRoutes/clubRoute")); // 🗣 English / Hindi Stage 1–7 clubs // 🎧 LiveKit audio classes (own server)
 
 app.get("/", (req, res) => {
   res.status(200).json({
@@ -215,9 +216,10 @@ const runStartupMigrations = async () => {
   }
   await drop("attendances", "userId_1_stage_1_date_1_batchTime_1", "replaced by index that includes language");
   await drop("users", "phone_1", "same number may now have a student AND a trainer account (phone_1_role_1)");
+  await drop("studymaterials", "language_1_stage_1_day_1", "English Stage 5–7 materials now have months (index includes month)");
 
   // Build the new indexes defined in the models
-  for (const name of ["User", "Attendance", "Result", "Test"]) {
+  for (const name of ["User", "Attendance", "Result", "Test", "StudyMaterial", "ClubAttendance", "ClubAccess", "ClubAccessLog"]) {
     try {
       await mongoose.model(name).syncIndexes();
     } catch (err) {
@@ -303,6 +305,7 @@ const startServer = async () => {
   try {
     await connectDatabase();
     if (IS_LEADER) await runStartupMigrations(); // once, not in every worker
+    if (IS_LEADER && process.env.NODE_ENV !== "test") require("./Controllers/UserContollers/clubController").startClubCloser(io); // 🗣 close clubs after trainer hours
     // backlog 4096: room for 2,000 phones connecting in the same second (default is only 511)
     server.listen({ port: Number(PORT), host: "0.0.0.0", backlog: 4096 }, () => {
       console.log(`🚀 Let's Speak backend on port ${PORT} (timezone ${process.env.TZ})`);

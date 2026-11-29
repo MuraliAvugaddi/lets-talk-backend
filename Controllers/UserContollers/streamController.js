@@ -7,6 +7,7 @@ const { dateKey } = require("../../utils/time");
 const { effectiveSection } = require("./sectionMergeController");
 const { effectiveHindiStage, stageName } = require("./hindiStageMergeController");
 const lk = require("../../utils/livekit");
+const club = require("../../utils/club");
 
 // Keys come ONLY from environment variables. The old secret was public on
 // GitHub — rotate it in the Stream dashboard and put the new one on Render.
@@ -195,6 +196,9 @@ const prepareCall = async (req, res) => {
       return joinAsMember(res, user, assemblyId, extra, rtc);
     }
 
+    // 🗣 CLUB: one room per language + stage for every section / timing
+    if (type === "club") return prepareClub(req, res, user, { language, stage, modes, isAdmin, rtc });
+
     // While the principal class is on, normal classes are paused
     if (modes.assembly && type === "class") {
       if (STAFF_ROLES.includes(user.role) && !isAdmin) {
@@ -291,6 +295,57 @@ const prepareCall = async (req, res) => {
     console.error("Prepare call error:", error);
     res.status(502).json({ error: (error && error.message) || "Could not prepare the class" });
   }
+};
+
+// 🗣 Club: the club trainer opens it (only in trainer hours), students of that stage join
+const prepareClub = async (req, res, user, { language, stage, modes, isAdmin, rtc }) => {
+  if (rtc !== "livekit") {
+    return res.status(426).json({ error: "Please update the Let's Speak app to join the club.", update: true });
+  }
+  const staff = STAFF_ROLES.includes(user.role);
+  if (modes.assembly) {
+    const msg = `${modes.assembly.title || "Special class"} today at ${modes.assembly.startTime}. Clubs are paused — join the special class.`;
+    if (staff && !isAdmin) return res.status(409).json({ error: msg, assembly: true });
+    if (!staff) return res.status(200).json({ callId: "", started: false, club: true, message: msg });
+  }
+  if (!club.isClubStage(stage)) {
+    return res.status(400).json({ error: "Clubs are Stage 1 to Stage 5 only.", club: true });
+  }
+  const room = club.clubRoom(language, stage);
+  if (staff) {
+    if (!isAdmin) {
+      const me = await User.findById(user._id).select("role language teacherStage teacherSection").lean();
+      if (!club.isClubTrainer(me)) {
+        return res.status(403).json({ error: "Only the club trainer can start a club." });
+      }
+      if ((normLanguage(me.language) || "English") !== language || normStage(me.teacherStage) !== stage) {
+        return res.status(403).json({ error: `You are the trainer of ${club.clubLabel(me.language, me.teacherStage)}.` });
+      }
+      if (!club.inClubHours()) {
+        return res.status(409).json({ error: `The club can be started only in club hours: ${club.hoursText()}.`, outsideHours: true });
+      }
+    }
+    console.log(`🗣 CLUB TRAINER ${user.name || user._id} • ${club.clubLabel(language, stage)} → ${room}`);
+    const ok = await hostCall(res, user, room, { club: true }, rtc);
+    if (ok && req.io) {
+      req.io.to("admin_room").emit("live_rooms_changed", { room, live: true, at: Date.now() });
+      req.io.emit("club_live", { language, stage, room, at: Date.now() }); // students on the home screen see "Live" at once
+    }
+    return;
+  }
+  const me = await User.findById(user._id).select("role isDropout").lean();
+  const clubs = require("./clubController");
+  if (!(await clubs.mayJoinClub(me, language, stage))) {
+    const own = me && !me.isDropout ? await clubs.accessStage(user._id, language) : null;
+    return res.status(403).json({
+      error: own
+        ? `Your club is ${club.clubLabel(language, own)}.`
+        : `You don't have ${language} club access. Your trainer or the admin can give it.`,
+      club: true,
+      noAccess: !own,
+    });
+  }
+  return joinAsMember(res, user, room, { club: true }, rtc);
 };
 
 // Trainer / admin starts (or returns to) a call

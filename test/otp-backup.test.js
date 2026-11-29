@@ -91,11 +91,11 @@ test("🌍 Plan B works for every country: US auto, UK/UAE/any unknown number (n
   assert.equal(sms, 2);
 });
 
-test("unknown country without backup code → clear 'contact institute' message", async () => {
+test("unknown country without backup code → clear 'choose your country' message", async () => {
   delete process.env.OTP_SIGNUP_FALLBACK_CODE;
   const s = await call(otp.sendOtp, { phone: "0509999998", purpose: "signup" });
   assert.equal(s.code, 400);
-  assert.match(s.body.message, /contact the institute/);
+  assert.match(s.body.message, /choose your country/);
 });
 
 test("unknown country + password reset → refused even with backup code set", async () => {

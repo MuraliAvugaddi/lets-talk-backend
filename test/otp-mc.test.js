@@ -63,7 +63,28 @@ test("Message Central: all countries — mapped numbers sent with their code, un
   assert.deepEqual(sent, ["+971 501234567", "+44 7400123456", "+65 81234567", "+1 4155550100", "+91 9876500001"]);
   const refused = await call(otp.sendOtp, { phone: "0509999999", purpose: "signup" });
   assert.equal(refused.code, 400);
-  assert.match(refused.body.message, /contact the institute/);
+  assert.match(refused.body.message, /choose your country/);
   assert.equal(sent.length, 5); // no SMS for the unknown number
   delete process.env.OTP_COUNTRY_MAP;
+});
+
+test("🌍 country picked in the app: SMS to +cc number, login phone = last 10 of cc+number", async () => {
+  const { fromParts } = require("../utils/phoneCountry");
+  assert.deepEqual(fromParts("+91", "98765 43210"), { cc: "91", number: "9876543210", key: "9876543210" });
+  assert.deepEqual(fromParts("971", "050 123 4567"), { cc: "971", number: "501234567", key: "1501234567" });
+  assert.deepEqual(fromParts("1", "(650) 555-0100"), { cc: "1", number: "6505550100", key: "6505550100" });
+  assert.equal(fromParts("44", "7400 123456").key, "7400123456");
+  assert.equal(fromParts("91", "12345"), null); // India needs 10 digits
+  assert.equal(fromParts("", "501234567"), null);
+
+  let got = null;
+  mc.sendOtp = async (phone, len, cc) => { got = `+${cc} ${phone}`; return { ok: true, ref: "VID-AE" }; };
+  const s = await call(otp.sendOtp, { countryCode: "+971", number: "0501234567", purpose: "signup" });
+  assert.equal(s.code, 200, JSON.stringify(s.body));
+  assert.equal(got, "+971 501234567");
+  assert.equal(s.body.phone, "1501234567");
+  mc.verifyOtp = async (ref, code) => (ref === "VID-AE" && code === "555555" ? "ok" : "wrong");
+  const v = await call(otp.verifyOtp, { countryCode: "971", number: "501234567", purpose: "signup", otp: "555555" });
+  assert.equal(v.code, 200);
+  assert.equal(otp.verifyOtpToken(v.body.otpToken, "signup"), "1501234567");
 });

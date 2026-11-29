@@ -78,6 +78,7 @@ const trainersFor = async (c) => {
   };
   const list = await User.find(q).select("_id name mode teacherSection").lean();
   return list.filter((t) => {
+    if (/^club$/i.test(String(t.teacherSection || "").trim())) return false; // 🗣 club trainers have no class
     const tMode = t.mode === "offline" ? "offline" : "online";
     if (c.language === "English" && tMode !== c.mode) return false;
     if (c.section) return sec(t.teacherSection) === c.section;

@@ -15,6 +15,8 @@ const people = [
   { _id: "t2b", name: "Mam 2B", role: "teacher", mode: "online", language: "English", teacherStage: "stage2", teacherSection: "B" },
   { _id: "t3a", name: "Mam 3A", role: "teacher", mode: "online", language: "English", teacherStage: "stage3", teacherSection: "A" },
   { _id: "th1", name: "Hindi Sir", role: "teacher", mode: "offline", language: "Hindi", teacherStage: "stage1", teacherSection: "None" },
+  // 🗣 a club trainer of the same stage never gets class requests
+  { _id: "tclub", name: "Club 2", role: "teacher", mode: "online", language: "English", teacherStage: "stage2", teacherSection: "Club" },
   { _id: "mOn", name: "Online Manager", role: "manager", mode: "online" },
   { _id: "mOff", name: "Offline Manager", role: "manager", mode: "offline" },
 ];
@@ -22,6 +24,7 @@ const User = require("../Models/users");
 const matches = (u, q) =>
   Object.entries(q).every(([k, v]) => {
     if (v && v.$regex) return new RegExp(v.$regex, v.$options).test(u[k] || "");
+    if (v && v.$not) return !new RegExp(v.$not).test(u[k] || "");
     if (v && v.$in) return v.$in.includes(u[k]);
     return u[k] === v;
   });

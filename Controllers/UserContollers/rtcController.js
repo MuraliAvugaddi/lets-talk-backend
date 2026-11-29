@@ -10,6 +10,7 @@
 //   POST /api/rtc/room/end       { room }          end the class for everyone
 // =====================================================
 const lk = require("../../utils/livekit");
+const club = require("../../utils/club");
 const { getModes, rainCovers } = require("../../utils/classMode");
 const { dateKey } = require("../../utils/time");
 const { STAFF_ROLES, normSection } = require("../../utils/normalize");
@@ -29,12 +30,18 @@ const roomStage = (room) => {
 };
 const todayTag = () => dateKey().split("-").reverse().join(""); // YYYYMMDD (IST)
 const ROOM_RE = /^[a-z0-9_]{5,120}$/;
+const MAX_WATCHERS = Math.max(1, Number(process.env.MAX_WATCHERS) || 5); // admins listening to one class
 
 /** May this student join this room today? (staff: any room) */
 const mayJoin = async (user, room) => {
   if (isStaff(user)) return true;
   if (!ROOM_RE.test(room) || !room.includes(`_${todayTag()}_`)) return false;
 
+  // 🗣 club: only students given access to THIS club
+  if (club.isClubRoom(room)) {
+    const c = club.parseClubRoom(room);
+    return require("./clubController").mayJoinClub(user, c.language, c.stage);
+  }
   if (room.startsWith("assembly_")) return !liveBlockReason(user, "English", "stage1", { assembly: true }) && !!(await getModes()).assembly;
   // 🎓 finished stage / dropout → no live class (study material only)
   const rs = roomStage(room);
@@ -186,6 +193,8 @@ const describeRoom = (name) => {
     return { language: m[1] === "hindi" ? "Hindi" : "English", stage: m[2], section: "", mode: "offline", kind: "class" };
   }
   if (name.startsWith("assembly_")) return { language: "", stage: "", section: "", mode: "online", kind: "special" };
+  const c = club.parseClubRoom(name);
+  if (c) return { language: c.language, stage: c.stage, section: "Club", mode: "online", kind: "club" };
   return { language: "", stage: "", section: "", mode: "", kind: "other" };
 };
 
@@ -216,7 +225,25 @@ const observeToken = async (req, res) => {
     if (!(await lk.isRoomLive(room))) return res.status(409).json({ error: "This class has ended" });
     const speak = req.body.speak === true || req.body.speak === "true"; // 🎙 admin wants to talk
     if (speak) console.log(`🎙 Admin ${req.user.name} speaking in ${room}`);
-    const token = await lk.joinToken({ userId: req.user._id, name: req.user.name, room, staff: true, observer: true, speak });
+
+    // 👀 up to MAX_WATCHERS admins / managers in one class at the same time (default 5)
+    // (re-joining for Speak / mic-off sends the old identity → not counted twice)
+    const mine = `observer_${String(req.user._id)}_`;
+    const again = String(req.body.identity || "");
+    const identity = again.startsWith(mine) && /^[a-z0-9_]{10,80}$/i.test(again) ? again : "";
+    if (!identity) {
+      let watching = 0;
+      try {
+        watching = await lk.countObservers(room);
+      } catch (_) {}
+      if (watching >= MAX_WATCHERS) {
+        return res.status(409).json({
+          error: `${MAX_WATCHERS} admins are already listening to this class. Try again when one of them leaves.`,
+          full: true,
+        });
+      }
+    }
+    const token = await lk.joinToken({ userId: req.user._id, name: req.user.name, room, staff: true, observer: true, speak, identity });
     res.status(200).json({ token, url: process.env.LIVEKIT_URL, room });
   } catch (e) {
     fail(res, e, "Could not open the class");
@@ -233,7 +260,7 @@ const observeSpeak = async (req, res) => {
     const room = String(req.body.room || "").trim().toLowerCase();
     if (!ROOM_RE.test(room)) return res.status(400).json({ error: "room is required" });
     const speak = req.body.speak === true || req.body.speak === "true";
-    await lk.setObserverSpeaking(room, req.user._id, req.user.name, speak);
+    await lk.setObserverSpeaking(room, req.user._id, req.user.name, speak, req.body.identity);
     res.status(200).json({ ok: true, speak });
   } catch (e) {
     if (/not.?found/i.test(String(e && e.message))) {

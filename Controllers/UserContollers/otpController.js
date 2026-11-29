@@ -18,7 +18,7 @@ const User = require("../../Models/users");
 const { sideFilter } = require("../../utils/accountSide");
 const { sendOtpSms } = require("../../utils/msg91");
 const messageCentral = require("../../utils/messageCentral");
-const { destinationFor } = require("../../utils/phoneCountry"); // 🌍 +91 / +1 / any country (api.env)
+const { destinationFor, fromParts } = require("../../utils/phoneCountry"); // 🌍 +91 / +1 / any country
 
 // Which SMS company sends the OTP:
 //   OTP_PROVIDER=messagecentral → Message Central (no own DLT needed)
@@ -81,23 +81,50 @@ const verifyOtpToken = (token, purpose) => {
   return d.phone;
 };
 
+/**
+ * 🌍 Which phone (10-digit login key) and where the SMS goes.
+ *   New apps: { countryCode: "971", number: "501234567" }
+ *   Old apps: { phone: "9876543210" } → India / USA guess, or the country saved on the account
+ * → { phone, dest } | { error }
+ */
+const target = async (body, purpose) => {
+  if (body && body.countryCode) {
+    const p = fromParts(body.countryCode, body.number || body.phone);
+    if (!p) return { error: "Enter a valid mobile number for the selected country." };
+    return { phone: p.key, dest: { cc: p.cc, number: p.number } };
+  }
+  const phone = cleanPhone(body && body.phone);
+  if (phone.length !== 10) return { error: "Enter a valid 10-digit mobile number." };
+  // forgot password from an old app: use the country saved on the account
+  if (purpose === "reset" && require("mongoose").connection.readyState === 1) {
+    try {
+      const u = await User.findOne({ phone: { $in: phoneCandidates(phone) }, ...sideFilter("student") })
+        .select("countryCode phoneNational")
+        .lean();
+      if (u && u.countryCode && u.countryCode !== "91" && u.phoneNational) {
+        return { phone, dest: { cc: u.countryCode, number: u.phoneNational } };
+      }
+    } catch (_) {}
+  }
+  return { phone, dest: destinationFor(phone) };
+};
+
 // =====================================================
-// POST /api/otp/send
+// POST /api/otp/send   { phone } or { countryCode, number }, purpose
 // =====================================================
 const sendOtp = async (req, res) => {
   try {
-    const phone = cleanPhone(req.body.phone);
     const purpose = String(req.body.purpose || "").toLowerCase();
-    if (phone.length !== 10) {
-      return res.status(400).json({ message: "Enter a valid 10-digit mobile number." });
-    }
-    // 🌍 India / USA automatic; other countries must be added in api.env (utils/phoneCountry.js)
-    const dest = destinationFor(phone);
+    const t = await target(req.body, purpose);
+    if (t.error) return res.status(400).json({ message: t.error });
+    const phone = t.phone;
+    // 🌍 country picked in the app (any country), else India / USA guess / api.env map
+    const dest = t.dest;
     // unknown country + sign-up + backup code set → no SMS, the student uses the institute's Plan B code
     const planBOnly = !dest && !testNumbers().has(phone) && String(req.body.purpose || "").toLowerCase() === "signup" && !!signupFallbackCode();
     if (!dest && !testNumbers().has(phone) && !planBOnly) {
       return res.status(400).json({
-        message: "OTP for numbers outside India / USA is set up by the institute. Please contact the institute with your number and country.",
+        message: "Please choose your country (+91, +971 …) and type your number. Update the app if you don't see the country list.",
       });
     }
     if (!PURPOSES.includes(purpose)) return res.status(400).json({ message: "Invalid request." });
@@ -189,7 +216,8 @@ const sendOtp = async (req, res) => {
       success: true,
       message: planBOnly
         ? "We can't send an SMS to this country yet. Enter the code given by the institute."
-        : `Code sent to +${(dest && dest.cc) || "91"} ${phone.slice(0, 2)}******${phone.slice(-2)}`,
+        : `Code sent to +${(dest && dest.cc) || "91"} ${(dest ? dest.number : phone).slice(0, 2)}******${(dest ? dest.number : phone).slice(-2)}`,
+      phone, // 10-digit login number (send this back to /otp/verify and /register)
       expiresIn: EXPIRY_MIN * 60,
       resendIn: RESEND_SEC,
       length: OTP_LENGTH,
@@ -205,8 +233,9 @@ const sendOtp = async (req, res) => {
 // =====================================================
 const verifyOtp = async (req, res) => {
   try {
-    const phone = cleanPhone(req.body.phone);
     const purpose = String(req.body.purpose || "").toLowerCase();
+    const p = req.body.countryCode ? fromParts(req.body.countryCode, req.body.number || req.body.phone) : null;
+    const phone = p ? p.key : cleanPhone(req.body.phone);
     const otp = String(req.body.otp || "").replace(/\D/g, "");
     if (phone.length !== 10 || !PURPOSES.includes(purpose) || otp.length < 4) {
       return res.status(400).json({ message: "Enter the code you received." });
@@ -255,7 +284,7 @@ const verifyOtp = async (req, res) => {
 
     rec.verifiedAt = new Date(); // a code works only once
     await rec.save();
-    res.status(200).json({ success: true, otpToken: signOtpToken(phone, purpose), expiresIn: TOKEN_MIN * 60 });
+    res.status(200).json({ success: true, otpToken: signOtpToken(phone, purpose), phone, expiresIn: TOKEN_MIN * 60 });
   } catch (error) {
     console.error("Verify OTP Error:", error);
     res.status(500).json({ message: "Server Error" });
@@ -269,10 +298,12 @@ const verifyOtp = async (req, res) => {
 // =====================================================
 const checkPhone = async (req, res) => {
   try {
-    const phone = cleanPhone(req.body.phone);
+    const p = req.body.countryCode ? fromParts(req.body.countryCode, req.body.number || req.body.phone) : null;
+    if (req.body.countryCode && !p) return res.status(400).json({ message: "Enter a valid mobile number for the selected country." });
+    const phone = p ? p.key : cleanPhone(req.body.phone);
     if (phone.length !== 10) return res.status(400).json({ message: "Enter a valid 10-digit mobile number." });
     const exists = !!(await User.exists({ phone: { $in: phoneCandidates(phone) }, ...sideFilter("student") }));
-    res.status(200).json({ exists });
+    res.status(200).json({ exists, phone });
   } catch (error) {
     console.error("Check phone Error:", error);
     res.status(500).json({ message: "Server Error" });

@@ -175,6 +175,15 @@ const notify = {
       })
     );
   },
+
+  // 🗣 trainer / admin gave this student access to a club
+  clubAccess: (userId, language, stage, byName) => {
+    const what = `${language === "Hindi" ? "Hindi" : "English"} Club ${String(stage || "").replace(/stage/i, "Stage ")}`;
+    const title = `🗣 You can join the ${what}`;
+    const body = `${byName ? `${byName} gave you` : "You got"} access to the ${what}. Practise speaking there and improve faster — open the app and join when the club is live.`;
+    keep({ kind: "club", title, message: body, student: userId });
+    push.later(() => push.toUsers(userId, { title, body, data: { click: "home", type: "club" } }));
+  },
 };
 
 module.exports = notify;

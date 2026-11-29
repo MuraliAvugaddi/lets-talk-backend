@@ -47,7 +47,26 @@ const destinationFor = (phone) => {
   return null;
 };
 
+// =====================================================
+// 🌍 NEW apps send the country the student picked (+91, +971, +44 …) and the
+// number they typed. The LOGIN phone stays 10 digits (everything else in the
+// server uses that): India → the 10-digit number, other countries → the last
+// 10 digits of <country code + number>  (+971 50 123 4567 → "1501234567",
+// +1 650 555 0100 → "6505550100" — same as before for India / USA).
+// The SMS always goes to +<country code> <number>.
+// =====================================================
+const fromParts = (countryCode, typed) => {
+  const cc = String(countryCode || "").replace(/\D/g, "").replace(/^0+/, "");
+  const n = String(typed || "").replace(/\D/g, "").replace(/^0+/, ""); // 050… → 50…
+  if (!cc || cc.length > 3) return null;
+  if (n.length < 6 || n.length > 13) return null;
+  if (cc === "91") return n.length === 10 && /^[6-9]/.test(n) ? { cc, number: n, key: n } : null;
+  const full = cc + n;
+  if (full.length < 10) return null;
+  return { cc, number: n, key: full.slice(-10) };
+};
+
 /** kept for older code: "91" | "1" | other code, or "" when unknown */
 const countryCodeFor = (phone) => (destinationFor(phone) || { cc: "" }).cc;
 
-module.exports = { destinationFor, countryCodeFor };
+module.exports = { destinationFor, countryCodeFor, fromParts };

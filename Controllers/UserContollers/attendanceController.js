@@ -1,4 +1,5 @@
 const Attendance = require("../../Models/attendance");
+const clubs = require("./clubController");
 const { liveBlockReason, isLive } = require("../../utils/stageAccess");
 const User = require("../../Models/users");
 const SectionMerge = require("../../Models/sectionMerge");
@@ -69,6 +70,8 @@ const evaluateStudentBatchStatus = (when, batchTimeStr) =>
 /** { status, lateByMinutes } for this person arriving now */
 const arrivalInfo = (user, when, batchTime) => {
   const mins = istMinutesOfDay(when);
+  // 🗣 club trainer: no class timing → always Present when she starts the club
+  if (require("../../utils/club").isClubTrainer(user)) return { status: "Present", lateByMinutes: 0 };
   if (isStaff(user)) {
     const a = rules.trainerArrival(mins, user.mode);
     return { status: a.status, lateByMinutes: a.lateByMinutes };
@@ -294,6 +297,12 @@ const joinOnlineClass = async (req, res) => {
     const date = dateKey(now);
     const stage = normStage(req.body.stage) || normStage(user.teacherStage) || "stage1";
     const language = normLanguage(req.body.language) || user.language || "English";
+
+    // 🗣 CLUB: separate attendance, no batch timing (trainers keep their normal shift attendance)
+    if (String(req.body.type || "").toLowerCase() === "club" && user.role === "student") {
+      return clubs.joinClub(req, res, user, { language, stage });
+    }
+
     const batchTime = resolveBatch(user, req.body.batchStartTime || req.body.batchTime, language, stage);
 
     const modes = await getModes();
@@ -562,6 +571,7 @@ const loadOwnRecord = async (req, res) => {
 
 const syncOnlineClass = async (req, res) => {
   try {
+    if (clubs.isClubAttendanceId(req.body.attendanceId)) return await clubs.syncClub(req, res);
     const record = await loadOwnRecord(req, res);
     if (!record) return;
 
@@ -583,6 +593,7 @@ const syncOnlineClass = async (req, res) => {
 
 const leaveOnlineClass = async (req, res) => {
   try {
+    if (clubs.isClubAttendanceId(req.body.attendanceId)) return await clubs.leaveClub(req, res);
     const record = await loadOwnRecord(req, res);
     if (!record) return;
 
