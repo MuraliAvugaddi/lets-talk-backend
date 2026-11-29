@@ -122,7 +122,14 @@ const materialDownloadUrl = (publicId, hours = 12) => {
   });
 };
 
+// 💳 Payment QR codes (admin uploads → student "Scan & Pay")
+const uploadPaymentQr = async (buffer) => {
+  const r = await uploadStream(buffer, { folder: "lets_talk_payment_qr", resource_type: "image", timeout: 120000 });
+  return { url: r.secure_url, publicId: r.public_id };
+};
+
 module.exports = {
+  uploadPaymentQr,
   materialDownloadUrl,
   uploadBufferToCloudinary,
   uploadPromoImage,

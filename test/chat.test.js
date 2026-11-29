@@ -50,7 +50,7 @@ test.before(async () => {
   tB = await mk({ name: "Trainer B", phone: "9000000012", role: "teacher", language: "English", teacherStage: "stage1", teacherSection: "B" });
   t2 = await mk({ name: "Stage2 A", phone: "9000000013", role: "teacher", language: "English", teacherStage: "stage2", teacherSection: "A" });
   mgr = await mk({ name: "Online Manager", phone: "9000000014", role: "manager", mode: "online" });
-  asha = await mk({ name: "Asha", phone: "9100000011", role: "student", onlineSection: "A", englishAccess: access([1]) });
+  asha = await mk({ name: "Asha", phone: "9100000011", role: "student", onlineSection: "A", englishAccess: access([1]), batchTime: "05:30 AM - 07:00 AM" });
   other = await mk({ name: "Ravi", phone: "9100000012", role: "student", onlineSection: "B", englishAccess: access([1]) });
 });
 test.after(async () => {
@@ -80,6 +80,7 @@ test("student writes → only her own trainer gets it (not Trainer B, not manage
 
   let l = await call(chat.trainerList, { user: await lean(tA) });
   assert.equal(l.body.chats.length, 1);
+  assert.equal(l.body.chats[0].batchTime, "05:30 AM - 07:00 AM"); // 🕐 trainer sees the class timing
   assert.equal(l.body.chats[0].unread, 1);
   l = await call(chat.trainerList, { user: await lean(tB) });
   assert.equal(l.body.chats.length, 0);
@@ -91,6 +92,8 @@ test("student writes → only her own trainer gets it (not Trainer B, not manage
 
 test("trainer can't decide → sends to manager → manager notified, reply reaches student + trainer", async () => {
   pushed.length = 0;
+  // admin moves Asha to the 7:00 AM batch → staff see the NEW timing at once
+  await User.updateOne({ _id: asha._id }, { $set: { "englishBatch.stage1": "07:00 AM - 08:30 AM" } });
   const e = await call(chat.escalate, { user: await lean(tA), params: { id: thread.id }, body: { note: "one week leave" } });
   assert.equal(e.code, 200);
   assert.equal(sentTo(mgr).length, 1);
@@ -99,6 +102,7 @@ test("trainer can't decide → sends to manager → manager notified, reply reac
   const m = await call(chat.managerList, { user: await lean(mgr), query: { status: "with_manager" } });
   assert.equal(m.body.chats.length, 1);
   assert.equal(m.body.chats[0].studentPhone, "9100000011"); // manager sees phone
+  assert.equal(m.body.chats[0].batchTime, "07:00 AM - 08:30 AM"); // 🕐 manager sees the class timing
 
   pushed.length = 0;
   const r = await call(chat.send, { user: await lean(mgr), params: { id: thread.id }, body: { text: "OK, take care. Join back on Monday." } });

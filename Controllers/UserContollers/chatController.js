@@ -211,12 +211,17 @@ const closedMap = async (threads) => {
   const ids = [...new Set(threads.map((t) => String(t.student && t.student._id ? t.student._id : t.student)))];
   const students = ids.length
     ? await User.find({ _id: { $in: ids } })
-        .select("name phone isDropout mode onlineSection englishAccess hindiAccess")
+        .select("name phone isDropout mode onlineSection englishAccess hindiAccess batchTime englishBatch hindiBatch")
         .lean()
     : [];
   const byId = new Map(students.map((s) => [String(s._id), s]));
   return {
     student: (t) => byId.get(String(t.student && t.student._id ? t.student._id : t.student)),
+    // 🕐 the student's CURRENT class timing for this stage (admin may have changed it)
+    batch: (t) => {
+      const s = byId.get(String(t.student && t.student._id ? t.student._id : t.student));
+      return (s && stageBatch(s, t.language, t.stage)) || t.batchTime || "";
+    },
     closed: (t) => {
       const s = byId.get(String(t.student && t.student._id ? t.student._id : t.student));
       return !s || !isLive(s, t.language, t.stage);
@@ -257,7 +262,7 @@ const trainerList = async (req, res) => {
     const chats = [];
     const old = [];
     for (const t of threads) {
-      const v = threadView(t, "teacher", { closed: cm.closed(t) });
+      const v = threadView(t, "teacher", { closed: cm.closed(t), batchTime: cm.batch(t) });
       (v.closed ? old : chats).push(v);
     }
     res.set("Cache-Control", "no-store");
@@ -296,7 +301,7 @@ const managerList = async (req, res) => {
       sections: sections.filter(Boolean).sort(),
       chats: threads.map((t) => {
         const s = cm.student(t);
-        return threadView(t, "staff", { closed: cm.closed(t), studentPhone: (s && s.phone) || "" });
+        return threadView(t, "staff", { closed: cm.closed(t), batchTime: cm.batch(t), studentPhone: (s && s.phone) || "" });
       }),
     });
   } catch (e) {
@@ -361,7 +366,7 @@ const access = async (req, id) => {
     const me = await User.findById(u._id).select("_id role language mode teacherStage teacherSection").lean();
     if (!me || !(await trainerMay(me, t))) return { code: 403, message: "This student is not in your class" };
   }
-  const s = await User.findById(t.student).select("name phone isDropout mode onlineSection englishAccess hindiAccess").lean();
+  const s = await User.findById(t.student).select("name phone isDropout mode onlineSection englishAccess hindiAccess batchTime englishBatch hindiBatch").lean();
   const closed = !s || !isLive(s, t.language, t.stage);
   return { t, side, student: s, closed };
 };
@@ -393,6 +398,7 @@ const getChat = async (req, res) => {
         closed,
         canWrite: !closed && !(student && student.isDropout),
         trainerNames: trainers.map((x) => x.name),
+        batchTime: (student && stageBatch(student, t.language, t.stage)) || t.batchTime || "",
         ...(side === "staff" && student ? { studentPhone: student.phone || "" } : {}),
         unread: 0,
       }),

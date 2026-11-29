@@ -9,6 +9,12 @@ const {
   getPendingFeeSubmissions,
   getAllFeeHistory,
 } = require("../../Controllers/UserContollers/feeController");
+const {
+  getPaymentInfo,
+  getPaymentSettings,
+  updatePaymentSettings,
+  deletePaymentQr,
+} = require("../../Controllers/UserContollers/paymentSettingsController");
 const { auth, requireAuth } = require("../../middleware/authMiddleware");
 
 const ADMIN = ["manager", "admin"];
@@ -48,5 +54,17 @@ router.delete("/my-screenshot", auth(), deleteMyFeeScreenshot);
 router.post("/verify-fee", requireAuth(...ADMIN), verifyFeePayment);
 router.get("/pending-fees", auth(...ADMIN), getPendingFeeSubmissions);
 router.get("/history", auth(...ADMIN), getAllFeeHistory);
+
+// 💳 Payment QR + UPI ID (separate for online / offline students)
+const uploadQr = (req, res, next) =>
+  upload.single("qr")(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === "LIMIT_FILE_SIZE") return res.status(400).json({ message: "QR image is too large (max 5 MB)." });
+    return res.status(err.status || 400).json({ message: err.message || "Upload error" });
+  });
+router.get("/payment-info", auth(), getPaymentInfo);
+router.get("/payment-settings", requireAuth(...ADMIN), getPaymentSettings);
+router.put("/payment-settings/:mode", requireAuth(...ADMIN), uploadQr, updatePaymentSettings);
+router.delete("/payment-settings/:mode/qr", requireAuth(...ADMIN), deletePaymentQr);
 
 module.exports = router;
