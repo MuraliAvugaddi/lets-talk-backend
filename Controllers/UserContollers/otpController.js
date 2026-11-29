@@ -160,6 +160,7 @@ const sendOtp = async (req, res) => {
     const test = testNumbers().get(phone);
     let otp = test || randomOtp();
     let providerRef = "";
+    let smsFailed = false; // SMS company failed → student must use the Plan B code
 
     if (planBOnly) {
       otp = signupFallbackCode(); // no SMS to an unknown country
@@ -186,11 +187,15 @@ const sendOtp = async (req, res) => {
         // Only for sign-up (never for password reset). Remove the line to stop it.
         const backup = signupFallbackCode();
         if (purpose !== "signup" || !backup) {
+          console.error(`📵 OTP SMS failed (${provider()}: ${(sent && sent.error) || "unknown"}) for ${purpose}`);
           return res.status(502).json({ message: "Could not send the SMS. Please try again in a minute." });
         }
-        console.warn(`🆘 SMS failed → backup sign-up code used for ${phone.slice(0, 2)}******${phone.slice(-2)}`);
+        console.warn(
+          `🆘 SMS failed (${provider()}: ${(sent && sent.error) || "unknown"}) → backup sign-up code for ${phone.slice(0, 2)}******${phone.slice(-2)}`
+        );
         otp = backup;
         providerRef = "";
+        smsFailed = true;
       }
     }
 
@@ -214,8 +219,11 @@ const sendOtp = async (req, res) => {
 
     res.status(200).json({
       success: true,
+      planB: planBOnly || smsFailed, // app shows "use the Plan B code" instead of "code sent"
       message: planBOnly
         ? "We can't send an SMS to this country yet. Enter the code given by the institute."
+        : smsFailed
+        ? "SMS could not be sent right now. Tap Plan B to get the institute's code, or try again in a few minutes."
         : `Code sent to +${(dest && dest.cc) || "91"} ${(dest ? dest.number : phone).slice(0, 2)}******${(dest ? dest.number : phone).slice(-2)}`,
       phone, // 10-digit login number (send this back to /otp/verify and /register)
       expiresIn: EXPIRY_MIN * 60,

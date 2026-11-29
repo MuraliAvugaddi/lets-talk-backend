@@ -6,7 +6,7 @@
 //   students         new students waiting for stage access (not dropouts)
 //   feeVerification  fee screenshots waiting to be checked
 //   trainerTests     tests trainers sent for approval
-//   requests         student requests the trainer sent to the manager
+//   requests         student chats the trainer sent to the manager (+ old request forms)
 //   feedback         feedback written after the admin last opened Feedback
 //
 // Cached 5 s (several admins / tabs polling = a few small counts, not a load).
@@ -14,6 +14,7 @@
 const User = require("../../Models/users");
 const TestDraft = require("../../Models/testDraft");
 const ClassRequest = require("../../Models/classRequest");
+const ChatThread = require("../../Models/chatThread");
 const Feedback = require("../../Models/feedback");
 const { STAGES } = require("../../utils/stageAccess");
 
@@ -29,13 +30,14 @@ const needsAccessFilter = () => ({
 
 const counts = async () => {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.data;
-  const [students, feeVerification, trainerTests, requests] = await Promise.all([
+  const [students, feeVerification, trainerTests, oldRequests, chats] = await Promise.all([
     User.countDocuments(needsAccessFilter()),
     User.countDocuments({ role: "student", feePaymentStatus: "pending_verification" }),
     TestDraft.countDocuments({ status: "pending" }),
     ClassRequest.countDocuments({ status: "escalated" }),
+    ChatThread.countDocuments({ status: "with_manager", lastMessageAt: { $ne: null } }), // 💬 waiting for the manager
   ]);
-  const data = { students, feeVerification, trainerTests, requests };
+  const data = { students, feeVerification, trainerTests, requests: oldRequests + chats };
   cache = { at: Date.now(), data };
   return data;
 };

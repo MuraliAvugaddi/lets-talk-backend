@@ -105,3 +105,16 @@ test("unknown country + password reset → refused even with backup code set", a
   assert.equal(s.code, 400);
   exists = false;
 });
+
+test("SMS company fails at sign-up → app is told to use Plan B (not 'code sent')", async () => {
+  const keep = process.env.OTP_SIGNUP_FALLBACK_CODE;
+  process.env.OTP_SIGNUP_FALLBACK_CODE = "939831";
+  const prev = otp._send;
+  otp._send = async () => ({ ok: false, error: "balance low" });
+  const r = await call(otp.sendOtp, { phone: "9123456780", purpose: "signup" });
+  otp._send = prev;
+  process.env.OTP_SIGNUP_FALLBACK_CODE = keep;
+  assert.equal(r.code, 200);
+  assert.equal(r.body.planB, true);
+  assert.match(r.body.message, /Plan B/);
+});

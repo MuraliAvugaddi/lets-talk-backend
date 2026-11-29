@@ -106,6 +106,7 @@ app.use("/api/promo", promoRoutes); // posters & reels on the student home scree
 app.use("/api/materials", materialRoutes); // 📚 study material PDFs (admin uploads, phones keep them offline)
 app.use("/api/stage-messages", stageMessageRoutes); // 📨 admin → messages for one stage / online / offline
 app.use("/api/requests", classRequestRoutes); // 🙋 student → trainer → manager requests
+app.use("/api/chat", require("./Routes/UserRoutes/chatRoute")); // 💬 stage chat: student ↔ trainer ↔ manager
 app.use("/api/class-mode", classModeRoutes); // 🌧 rain day / 🎙 principal class
 app.use("/api/rtc", rtcRoutes);
 app.use("/api/clubs", require("./Routes/UserRoutes/clubRoute")); // 🗣 English / Hindi Stage 1–7 clubs // 🎧 LiveKit audio classes (own server)
@@ -219,7 +220,7 @@ const runStartupMigrations = async () => {
   await drop("studymaterials", "language_1_stage_1_day_1", "English Stage 5–7 materials now have months (index includes month)");
 
   // Build the new indexes defined in the models
-  for (const name of ["User", "Attendance", "Result", "Test", "StudyMaterial", "ClubAttendance", "ClubAccess", "ClubAccessLog"]) {
+  for (const name of ["User", "Attendance", "Result", "Test", "StudyMaterial", "ClubAttendance", "ClubAccess", "ClubAccessLog", "ChatThread", "ChatMessage"]) {
     try {
       await mongoose.model(name).syncIndexes();
     } catch (err) {

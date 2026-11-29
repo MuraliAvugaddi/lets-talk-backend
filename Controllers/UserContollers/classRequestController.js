@@ -285,6 +285,13 @@ const createRequest = async (req, res) => {
     }
     emit(req, [...trainers.map((t) => t._id), ...managers.map((m) => m._id), u._id], { id: String(doc._id), status });
 
+    // 💬 old app (request form) → the same text also goes into the new stage chat
+    require("./chatController").mirrorRequest(u, {
+      language,
+      stage,
+      text: `${type === "other_batch" ? `Can I join the ${preferredBatch} batch` : TYPE_LABEL[type]} ${dayWord(forDate)}${text ? ` — ${text}` : ""}`,
+    });
+
     console.log(`🙋 Request ${doc.studentName} → ${label} (${trainers.length} trainer${trainers.length === 1 ? "" : "s"})`);
     res.status(201).json({
       success: true,

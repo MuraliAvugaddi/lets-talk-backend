@@ -11,6 +11,8 @@ const seen = {};
 User.countDocuments = async (q) => (q.feePaymentStatus ? 4 : (seen.students = q, 7));
 TestDraft.countDocuments = async (q) => (q.status === "pending" ? 2 : 0);
 ClassRequest.countDocuments = async (q) => (q.status === "escalated" ? 3 : 0);
+const ChatThread = require("../Models/chatThread");
+ChatThread.countDocuments = async (q) => (q.status === "with_manager" ? 2 : 0); // 💬 chats waiting for the manager
 Feedback.countDocuments = async (q) => (seen.fb = q, 5);
 
 const b = require("../Controllers/UserContollers/adminBadgeController");
@@ -26,7 +28,7 @@ test("badges: needs access, fee screenshots, trainer tests, requests with manage
   assert.equal(r.code, 200);
   assert.deepEqual(
     { s: r.body.students, f: r.body.feeVerification, t: r.body.trainerTests, q: r.body.requests, fb: r.body.feedback },
-    { s: 7, f: 4, t: 2, q: 3, fb: 5 }
+    { s: 7, f: 4, t: 2, q: 5, fb: 5 }
   );
   assert.equal(seen.fb.createdAt.$gt.toISOString(), "2026-11-26T10:00:00.000Z");
   // needs access = student, not dropout, every English + Hindi stage closed (14 checks)
