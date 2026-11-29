@@ -25,7 +25,9 @@ const userSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
     // 👥 same phone may have 1 student + 1 staff account → unique per (phone, role), see index below
-    phone: { type: String, required: true, trim: true },
+    phone: { type: String, required: true, trim: true }, // 10 digits (login)
+    countryCode: { type: String, default: "91" }, // 🌍 "91", "971", "1" … (where the OTP SMS goes)
+    phoneNational: { type: String, default: "" }, // number as typed in that country (no leading 0)
     password: { type: String, required: true },
     mode: { type: String, enum: ["online", "offline"], required: true },
     // 🔁 Temporary mode change (admin: "online for 2 days"). modeBase = the student's
