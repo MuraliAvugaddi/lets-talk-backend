@@ -196,3 +196,67 @@ test("manager filters: language, online/offline, stage, section", async () => {
   r = await call(chat.managerList, { user: await lean(mgr), query: { stage: "stage2" } });
   assert.ok(r.body.chats.every((c) => c.stage === "stage2"));
 });
+
+// ===============================================================
+// ✉️ trainer / manager writes FIRST (student app unchanged)
+// ===============================================================
+test("trainer list of his students: only his class, no phone numbers, 'joined today'", async () => {
+  const Attendance = require("../Models/attendance");
+  const { dateKey } = require("../utils/time");
+  const neha = await User.create({ name: "Neha", phone: "9100000013", password: "x", role: "student", mode: "online", onlineSection: "A", englishAccess: access([1]) });
+  await User.create({ name: "Kiran", phone: "9100000014", password: "x", role: "student", mode: "online", onlineSection: "A", englishAccess: access([1]) });
+  await Attendance.create({ userId: neha._id, userName: "Neha", userPhone: "9100000013", userMode: "online", language: "English", stage: "stage1", date: dateKey(), status: "Present", firstJoinAt: new Date() });
+
+  const r = await call(chat.people, { user: await lean(tA) });
+  assert.equal(r.code, 200, JSON.stringify(r.body));
+  const names = r.body.students.map((x) => x.name).sort();
+  assert.deepEqual(names, ["Kiran", "Neha"]); // Ravi is section B, Asha moved to stage 2
+  assert.ok(r.body.students.every((x) => x.phone === undefined)); // 🔒 no phone for trainers
+  assert.equal(r.body.students.find((x) => x.name === "Neha").joinedToday, true);
+  assert.equal(r.body.students.find((x) => x.name === "Kiran").joinedToday, false);
+
+  const nj = await call(chat.people, { user: await lean(tA), query: { notJoined: "1" } });
+  assert.deepEqual(nj.body.students.map((x) => x.name), ["Kiran"]);
+
+  const b = await call(chat.people, { user: await lean(tB) });
+  assert.deepEqual(b.body.students.map((x) => x.name), ["Ravi"]);
+});
+
+test("trainer starts a chat: 'why didn't you join?' → student gets it in her normal chat", async () => {
+  const kiran = await User.findOne({ name: "Kiran" }).lean();
+  const no = await call(chat.start, { user: await lean(tB), body: { studentId: String(kiran._id) } });
+  assert.equal(no.code, 403); // not Trainer B's student
+
+  const s = await call(chat.start, { user: await lean(tA), body: { studentId: String(kiran._id) } });
+  assert.equal(s.code, 200, JSON.stringify(s.body));
+  assert.equal(s.body.chat.stage, "stage1");
+  pushed.length = 0;
+  const m = await call(chat.send, { user: await lean(tA), params: { id: s.body.chat.id }, body: { text: "You didn't join today's class. Is everything OK?" } });
+  assert.equal(m.code, 201);
+  assert.match(sentTo(kiran)[0].title, /Message from your trainer/);
+
+  // the student's existing app (GET /mine) shows it, unread
+  const mine = await call(chat.mine, { user: kiran });
+  assert.equal(mine.body.chats[0].id, s.body.chat.id);
+  assert.equal(mine.body.chats[0].unread, 1);
+  assert.match(mine.body.chats[0].lastText, /didn't join/);
+
+  // she answers → trainer sees it; trainer can still send it to the manager
+  await call(chat.send, { user: kiran, params: { id: s.body.chat.id }, body: { text: "Sorry sir, I was sick" } });
+  const e = await call(chat.escalate, { user: await lean(tA), params: { id: s.body.chat.id }, body: { note: "sick" } });
+  assert.equal(e.code, 200);
+});
+
+test("manager starts a chat with any student; sees phone; same chat the trainer sees", async () => {
+  const p = await call(chat.people, { user: await lean(mgr), query: { q: "Ravi" } });
+  assert.equal(p.body.students.length, 1);
+  assert.equal(p.body.students[0].phone, "9100000012");
+  const ravi = await User.findOne({ name: "Ravi" }).lean();
+  const s = await call(chat.start, { user: await lean(mgr), body: { studentId: String(ravi._id) } });
+  assert.equal(s.code, 200);
+  pushed.length = 0;
+  await call(chat.send, { user: await lean(mgr), params: { id: s.body.chat.id }, body: { text: "Please join from tomorrow" } });
+  assert.match(sentTo(ravi)[0].title, /Message from the manager/);
+  const l = await call(chat.trainerList, { user: await lean(tB) });
+  assert.ok(l.body.chats.some((c) => c.id === s.body.chat.id));
+});

@@ -28,9 +28,10 @@ const mongoose = require("mongoose");
 const ChatThread = require("../../Models/chatThread");
 const ChatMessage = require("../../Models/chatMessage");
 const User = require("../../Models/users");
-const { STAGES, isLive } = require("../../utils/stageAccess");
+const { STAGES, isLive, fields } = require("../../utils/stageAccess");
 const { stageBatch } = require("../../utils/batches");
 const push = require("../../utils/push");
+const { dateKey } = require("../../utils/time");
 
 const STAFF = ["manager", "admin"];
 const LANGS = ["English", "Hindi"];
@@ -450,6 +451,8 @@ const send = async (req, res) => {
     }
     const trainers = await trainersOf(t);
     const trainerIds = trainers.map((x) => x._id);
+    // has the student ever written here? yes → "replied", no → staff started it → "message"
+    const studentWrote = side !== "student" && !!(await ChatMessage.exists({ thread: t._id, role: "student" }));
     if (side === "student") {
       inc.unreadTrainer = 1;
       if (t.status === "with_manager") inc.unreadManager = 1;
@@ -461,7 +464,8 @@ const send = async (req, res) => {
       }
     } else if (side === "teacher") {
       inc.unreadStudent = 1;
-      notify([t.student], "💬 Your trainer replied", `${u.name || "Trainer"}: ${text}`, t);
+      // trainer wrote first (e.g. "why didn't you join today?") → "message", else "replied"
+      notify([t.student], studentWrote ? "💬 Your trainer replied" : "💬 Message from your trainer", `${u.name || "Trainer"}: ${text}`, t);
     } else {
       // manager / admin
       if (internal) {
@@ -470,7 +474,7 @@ const send = async (req, res) => {
       } else {
         inc.unreadStudent = 1;
         inc.unreadTrainer = 1;
-        notify([t.student], "💬 Manager replied", `${u.name || "Manager"}: ${text}`, t);
+        notify([t.student], studentWrote ? "💬 Manager replied" : "💬 Message from the manager", `${u.name || "Manager"}: ${text}`, t);
       }
     }
     await ChatThread.updateOne({ _id: t._id }, { $set: set, ...(Object.keys(inc).length ? { $inc: inc } : {}) });
@@ -595,7 +599,192 @@ const mirrorRequest = async (student, { language, stage, text }) => {
   }
 };
 
+// ===============================================================
+// ✉️ STAFF START A CHAT  (trainer / manager writes first)
+//   e.g. "You didn't join today's class — is everything OK?"
+//   The student needs NO app update: it is the same stage chat
+//   the student app already shows (+ a notification).
+// ===============================================================
+
+/** the trainer's class: language + stage (+ section for online English) */
+const teacherClass = (u) => {
+  const n = stageNo(u.teacherStage);
+  if (!n || /^club$/i.test(String(u.teacherSection || ""))) return null;
+  return { language: normLang(u.language) || "English", stage: `stage${n}`, mode: modeOf(u) };
+};
+
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// ---------------------------------------------------------------
+// GET /api/chat/people?q=&language=&stage=&mode=&section=&notJoined=1
+//   trainer → only the students of HIS class (same rule as the chat itself)
+//   manager / admin → every active student (filters)
+// ---------------------------------------------------------------
+const people = async (req, res) => {
+  try {
+    const u = req.user;
+    const side = sideOf(u);
+    if (side !== "teacher" && side !== "staff") return res.status(403).json({ message: "Staff only" });
+    const q = String(req.query.q || "").trim().slice(0, 40);
+
+    let language, stage, mode;
+    if (side === "teacher") {
+      const me = await User.findById(u._id).lean();
+      const cls = me && teacherClass(me);
+      if (!cls) return res.json({ students: [], note: "No class assigned to you" });
+      ({ language, mode } = cls);
+      stage = cls.stage;
+    } else {
+      language = normLang(req.query.language);
+      stage = STAGES.includes(String(req.query.stage)) ? String(req.query.stage) : null;
+      const m = String(req.query.mode || "").toLowerCase();
+      mode = m === "online" || m === "offline" ? m : null;
+    }
+
+    const langs = language ? [language] : LANGS;
+    const filter = { role: "student", isDropout: { $ne: true } };
+    if (mode) filter.mode = mode === "online" ? { $in: ["online", null] } : mode; // no mode saved = online
+    if (q) {
+      const rx = new RegExp(escapeRe(q), "i");
+      filter.$or = side === "staff" ? [{ name: rx }, { phone: rx }] : [{ name: rx }];
+    }
+    // students live in a matching stage (Hindi trainer: any Hindi stage → merged stages are checked below)
+    const stageOr = [];
+    for (const L of langs) {
+      const acc = fields(L).access;
+      if (stage && !(side === "teacher" && L === "Hindi")) stageOr.push({ [`${acc}.${stage}`]: true });
+      else for (const st of STAGES) stageOr.push({ [`${acc}.${st}`]: true });
+    }
+    filter.$and = [{ $or: stageOr }];
+
+    const users = await User.find(filter)
+      .select("name phone mode onlineSection isDropout englishAccess hindiAccess batchTime englishBatch hindiBatch")
+      .sort({ name: 1 })
+      .limit(side === "teacher" ? 400 : 300)
+      .lean();
+
+    // one row per (student, language, stage) the caller may message
+    const trainerCache = new Map();
+    const mayTeach = async (row) => {
+      if (side !== "teacher") return true;
+      const key = `${row.mode}|${row.language}|${row.stage}|${row.section}`;
+      if (!trainerCache.has(key)) trainerCache.set(key, await trainersOf(row));
+      return trainerCache.get(key).some((t) => String(t._id) === String(u._id));
+    };
+    const wantSection = side === "staff" ? secKey(req.query.section) : "";
+
+    const rows = [];
+    for (const s of users) {
+      for (const L of langs) {
+        for (const st of STAGES) {
+          if (!isLive(s, L, st)) continue;
+          if (stage && side === "staff" && st !== stage) continue;
+          const row = { mode: modeOf(s), language: L, stage: st, section: sectionFor(s, L) };
+          if (wantSection && secKey(row.section) !== wantSection) continue;
+          if (!(await mayTeach(row))) continue;
+          rows.push({ s, ...row, batchTime: stageBatch(s, L, st) || "" });
+        }
+      }
+      if (rows.length >= 200) break;
+    }
+
+    // existing chats + did they join today's class?
+    const ids = [...new Set(rows.map((r) => r.s._id))];
+    const today = dateKey();
+    const Attendance = require("../../Models/attendance");
+    const [threads, att] = await Promise.all([
+      ChatThread.find({ student: { $in: ids } }).select("student language stage lastMessageAt lastText unreadTrainer unreadManager").lean(),
+      Attendance.find({ userId: { $in: ids }, date: today }).select("userId language stage status firstJoinAt").lean(),
+    ]);
+    const tKey = (id, L, st) => `${id}|${L}|${st}`;
+    const tMap = new Map(threads.map((t) => [tKey(t.student, t.language, t.stage), t]));
+    const joined = new Set(
+      att.filter((a) => a.firstJoinAt || a.status !== "Absent").map((a) => tKey(a.userId, a.language || "English", a.stage))
+    );
+
+    let students = rows.map((r) => {
+      const t = tMap.get(tKey(r.s._id, r.language, r.stage));
+      return {
+        studentId: String(r.s._id),
+        name: r.s.name || "Student",
+        ...(side === "staff" ? { phone: r.s.phone || "" } : {}), // 🔒 trainers never see phone numbers
+        language: r.language,
+        stage: r.stage,
+        mode: r.mode,
+        section: r.section,
+        batchTime: r.batchTime,
+        classLabel: classLabel(r),
+        joinedToday: joined.has(tKey(r.s._id, r.language, r.stage)),
+        chatId: t && t.lastMessageAt ? String(t._id) : null,
+        lastText: t && t.lastMessageAt ? t.lastText || "" : "",
+      };
+    });
+    if (String(req.query.notJoined || "") === "1") students = students.filter((x) => !x.joinedToday);
+    res.set("Cache-Control", "no-store");
+    res.json({ students, today });
+  } catch (e) {
+    console.error("chat people error:", e);
+    res.status(500).json({ message: "Server Error" });
+  }
+};
+
+// ---------------------------------------------------------------
+// POST /api/chat/start { studentId, language, stage }
+//   → the student's chat for that class (created if needed). Then the
+//     app opens it and the first message goes through /:id/messages.
+// ---------------------------------------------------------------
+const start = async (req, res) => {
+  try {
+    const u = req.user;
+    const side = sideOf(u);
+    if (side !== "teacher" && side !== "staff") return res.status(403).json({ message: "Staff only" });
+    const { studentId } = req.body || {};
+    if (!isId(studentId)) return res.status(400).json({ message: "Choose a student" });
+    const s = await User.findById(studentId).lean();
+    if (!s || s.role !== "student") return res.status(404).json({ message: "Student not found" });
+    if (s.isDropout) return res.status(409).json({ message: "This student's classes are paused." });
+
+    let language = normLang(req.body.language);
+    let stage = STAGES.includes(String(req.body.stage)) ? String(req.body.stage) : null;
+    if (side === "teacher") {
+      const me = await User.findById(u._id).lean();
+      const cls = me && teacherClass(me);
+      if (!cls) return res.status(403).json({ message: "No class assigned to you" });
+      language = language || cls.language;
+    }
+    // stage not given → the student's current stage in that language
+    if (!language || !stage) {
+      const found = [];
+      for (const L of language ? [language] : LANGS) for (const st of STAGES) if (isLive(s, L, st)) found.push([L, st]);
+      if (!found.length) return res.status(409).json({ message: "This student has no active class." });
+      [language, stage] = found[0];
+    }
+    if (!isLive(s, language, stage)) return res.status(409).json({ message: "The student is not in this class now." });
+
+    const snap = { studentName: s.name || "", mode: modeOf(s), section: sectionFor(s, language), batchTime: stageBatch(s, language, stage) || "" };
+    if (side === "teacher" && !(await trainerMay(u, { ...snap, language, stage }))) {
+      return res.status(403).json({ message: "This student is not in your class." });
+    }
+    const t = await ChatThread.findOneAndUpdate(
+      { student: s._id, language, stage },
+      { $set: snap, $setOnInsert: { student: s._id, language, stage } },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
+    ).lean();
+    const v = threadView(t, side, {
+      closed: false,
+      batchTime: snap.batchTime,
+      ...(side === "staff" ? { studentPhone: s.phone || "" } : {}),
+    });
+    res.status(200).json({ chat: v });
+  } catch (e) {
+    console.error("chat start error:", e);
+    res.status(500).json({ message: "Server Error" });
+  }
+};
+
 module.exports = {
+  people,
+  start,
   mine,
   trainerList,
   managerList,
