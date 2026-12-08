@@ -817,7 +817,7 @@ const getTrainerAttendance = async (req, res) => {
     const todayKey = dateKey(now);
     const nowMins = istMinutesOfDay(now);
 
-    const shiftView = (recs, shiftKey) => {
+    const shiftView = (recs, shiftKey, trainer) => {
       const shift = rules.shiftByKey(shiftKey);
       const mine = recs.filter((r) => rules.shiftOfRecord(r) === shiftKey);
       const attended = mine.filter((r) => r.firstJoinAt || r.markedAt || r.joinTime);
@@ -836,7 +836,18 @@ const getTrainerAttendance = async (req, res) => {
       const r = attended[0];
       const online = !r.markedAt;
       const minutes = attended.reduce((t, x) => t + (x.joinTime ? liveMinutes(x, now) : x.totalMinutesSpent || 0), 0);
-      const status = r.arrivalStatus && r.arrivalStatus !== "Absent" ? r.arrivalStatus : r.status;
+      let status = r.arrivalStatus && r.arrivalStatus !== "Absent" ? r.arrivalStatus : r.status;
+      let lateByMinutes = r.lateByMinutes || 0;
+      // ⏰ Re-check "Late" with TODAY's rules (offline by 03:20 PM, online by 03:25 PM).
+      // A record saved while the server had an old time rule is shown correctly.
+      const arrivedAt = r.firstJoinAt || r.markedAt || r.joinTime;
+      if (status === "Late" && arrivedAt) {
+        const a = rules.trainerArrival(istMinutesOfDay(new Date(arrivedAt)), trainer.mode);
+        if (a.shift === shiftKey) {
+          status = a.status;
+          lateByMinutes = a.lateByMinutes;
+        }
+      }
       return {
         shift: shiftKey,
         label: shift.label,
@@ -845,7 +856,7 @@ const getTrainerAttendance = async (req, res) => {
         joinedAt: r.firstJoinAt || r.markedAt || r.joinTime,
         leftAt: r.joinTime ? null : r.leaveTime || r.lastActiveTime || null,
         inClassNow: attended.some((x) => !!x.joinTime),
-        lateByMinutes: r.lateByMinutes || 0,
+        lateByMinutes,
         isGps: !online,
         minutes: online ? minutes : 0,
         sessions: (r.sessions || []).map((x) => ({ in: x.in, out: x.out || null })),
@@ -856,8 +867,8 @@ const getTrainerAttendance = async (req, res) => {
     const rank = { Late: 3, Present: 2, Upcoming: 1, Holiday: 1, Absent: 0 };
     const out = trainers.map((t) => {
       const recs = records.filter((r) => String(r.userId) === String(t._id));
-      const morning = shiftView(recs, "morning");
-      const afternoon = shiftView(recs, "afternoon");
+      const morning = shiftView(recs, "morning", t);
+      const afternoon = shiftView(recs, "afternoon", t);
       const states = [morning.status, afternoon.status];
       const came = states.filter((x) => x === "Present" || x === "Late").length;
       let status = "Absent";
