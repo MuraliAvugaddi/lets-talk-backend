@@ -148,6 +148,13 @@ const updateStaff = async (req, res) => {
       staff.sessionToken = ""; // log out from the old phone
       passwordChanged = true;
     }
+    // 📋 the trainer's class BEFORE this change (→ notification when it changes)
+    const classBefore = {
+      language: staff.language || "English",
+      stage: staff.teacherStage || "",
+      section: String(staff.teacherSection || "").trim().toUpperCase() === "NONE" ? "" : String(staff.teacherSection || "").trim().toUpperCase(),
+      mode: staff.mode === "offline" ? "offline" : "online",
+    };
     if (staff.role === "teacher") {
       const language = req.body.language !== undefined ? normLanguage(req.body.language) : null;
       if (language) staff.language = language;
@@ -167,6 +174,7 @@ const updateStaff = async (req, res) => {
       }
     }
     await staff.save();
+    if (staff.role === "teacher") require("../../utils/trainerAlerts").trainerAssigned(req, staff, classBefore);
     if (passwordChanged && req.io) {
       req.io.to(String(staff._id)).emit("force_logout", { message: "Your password was changed by the admin. Please log in again." });
     }

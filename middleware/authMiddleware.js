@@ -46,6 +46,8 @@ const forgetUser = (id) => userCache.forget(id);
 const resolveUser = async (token) => {
   try {
     const decoded = jwt.verify(token, getJwtSecret());
+    // 🔐 only real login tokens: an OTP token / half-done 2-step login ticket is NOT a login
+    if (decoded.typ || !decoded.id) return { status: 401, error: { message: "Not authorized, token failed" } };
     const user = await loadUser(String(decoded.id));
     if (!user) return { status: 401, error: { message: "User not found" } };
 

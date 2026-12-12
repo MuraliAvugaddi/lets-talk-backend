@@ -77,7 +77,23 @@ const userSchema = new mongoose.Schema(
       ],
       default: [],
     },
+    // 🧾 screenshots WAITING for the manager (UPI limit: ₹2,000 + ₹700 → 2 screenshots at once, max 3)
+    //    amount = what the student says is in that screenshot (the manager decides the final amount)
+    feePending: {
+      type: [
+        {
+          url: { type: String, default: "" },
+          publicId: { type: String, default: "" },
+          amount: { type: Number, default: 0 },
+          language: { type: String, default: "" },
+          at: { type: Date, default: Date.now },
+          _id: false,
+        },
+      ],
+      default: [],
+    },
     feeScreenshotPublicId: { type: String, default: "" }, // Cloudinary id (so a wrong screenshot can be deleted)
+    feeRejectReason: { type: String, default: "", maxlength: 300 }, // why the manager did not accept the screenshot (shown to the student)
     feeVerifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
 
     sessionToken: { type: String, default: "" },

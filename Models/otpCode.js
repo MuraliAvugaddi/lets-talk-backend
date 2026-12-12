@@ -4,7 +4,7 @@ const mongoose = require("mongoose");
 const otpCodeSchema = new mongoose.Schema(
   {
     phone: { type: String, required: true }, // 10 digits
-    purpose: { type: String, enum: ["signup", "reset"], required: true },
+    purpose: { type: String, enum: ["signup", "reset", "change", "login"], required: true }, // change = new phone number · login = trainer / admin SMS code
     codeHash: { type: String, default: "" }, // our own code (MSG91 / dev / test numbers)
     providerRef: { type: String, default: "" }, // Message Central verificationId (they hold the code)
     expiresAt: { type: Date, required: true },

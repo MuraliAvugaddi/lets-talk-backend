@@ -102,6 +102,14 @@ const resetMonthlyFeesForNewMonth = async () => {
       { upsert: true, returnDocument: "after" }
     );
 
+    // 📅 keep every student's fee of the old month (the reset below clears it)
+    try {
+      const saved = await require("../../utils/feeMonth").archiveMonth(prevMonthYear);
+      console.log(`📅 Fee history: ${saved} students saved for ${prevMonthYear}`);
+    } catch (e) {
+      console.error("❌ Fee history save failed (reset still runs):", e.message);
+    }
+
     const result = await User.updateMany(
       { role: "student" },
       {
@@ -245,6 +253,112 @@ const pickLogin = (matching, side) => {
   return matching.find((u) => sideOfRole(u.role) === "staff") || matching[0];
 };
 
+// =====================================================
+// 🔐 STAFF 2-STEP LOGIN (trainer / manager / admin)
+//   1) POST /api/login  { phone, password, app: "trainer", twoStep: true }
+//      → { otpRequired: true, loginTicket, sentTo } (SMS sent to the account's phone)
+//   2) POST /api/login/otp  { loginTicket, otp } → { token, user }   (same as a normal login)
+//      POST /api/login/otp/resend { loginTicket } → new SMS (after 60 s)
+// The ticket proves the password was right (10 min). Only numbers the admin added
+// as staff can ever get a code — the code goes to THAT number only.
+// =====================================================
+const staffOtpRequired = () => String(process.env.STAFF_OTP_REQUIRED || "").toLowerCase() === "true";
+const TICKET_MIN = 10;
+const jwtLib = require("jsonwebtoken");
+const { getJwtSecret } = require("../../middleware/authMiddleware");
+const otpCtl = () => require("./otpController");
+
+const signLoginTicket = (user) =>
+  jwtLib.sign({ typ: "login2", uid: String(user._id) }, getJwtSecret(), { expiresIn: `${TICKET_MIN}m` });
+
+const readLoginTicket = async (ticket) => {
+  if (!ticket || typeof ticket !== "string") return null;
+  try {
+    const d = jwtLib.verify(ticket, getJwtSecret());
+    if (d.typ !== "login2" || !d.uid) return null;
+    const user = await User.findById(d.uid);
+    return user && sideOfRole(user.role) === "staff" ? user : null;
+  } catch (_) {
+    return null;
+  }
+};
+
+/** where the login code goes: the account's own phone (country saved on the account) */
+const otpBodyFor = (user) => {
+  const cc = String(user.countryCode || "").replace(/\D/g, "");
+  const nat = String(user.phoneNational || "").replace(/\D/g, "");
+  if (cc && cc !== "91" && nat) return { countryCode: cc, number: nat, purpose: "login" };
+  return { phone: cleanPhone(user.phone), purpose: "login" };
+};
+
+/** run an OTP controller function from here and catch its answer */
+const callOtp = (fn, body) =>
+  new Promise((resolve) => {
+    const out = { code: 200 };
+    const r = {
+      status: (c) => ((out.code = c), r),
+      json: (b) => resolve({ code: out.code, body: b }),
+    };
+    Promise.resolve(fn({ body, _internal: true }, r)).catch(() => resolve({ code: 500, body: { message: "Server Error" } }));
+  });
+
+const startStaffOtp = async (req, res, user) => {
+  const sent = await callOtp(otpCtl().sendOtp, otpBodyFor(user));
+  const ticket = signLoginTicket(user);
+  // code sent recently (pressed Login twice) → still go to the code screen
+  if (sent.code === 429 && sent.body && sent.body.resendIn) {
+    return res.status(200).json({
+      success: true,
+      otpRequired: true,
+      loginTicket: ticket,
+      message: sent.body.message,
+      resendIn: sent.body.resendIn,
+    });
+  }
+  if (sent.code !== 200) return res.status(sent.code).json(sent.body);
+  res.status(200).json({
+    success: true,
+    otpRequired: true,
+    loginTicket: ticket,
+    message: sent.body.message, // "Code sent to +91 98******10"
+    resendIn: sent.body.resendIn,
+    expiresIn: sent.body.expiresIn,
+    length: sent.body.length,
+  });
+};
+
+// POST /api/login/otp  { loginTicket, otp }
+const verifyStaffLoginOtp = async (req, res) => {
+  try {
+    const user = await readLoginTicket(req.body && req.body.loginTicket);
+    if (!user) return res.status(401).json({ message: "Login expired. Please enter your phone and password again.", restart: true });
+    const r = await callOtp(otpCtl().verifyOtp, { ...otpBodyFor(user), otp: req.body.otp });
+    if (r.code !== 200) return res.status(r.code).json(r.body);
+    res.status(200).json({
+      success: true,
+      token: signToken(user),
+      role: user.role || "student",
+      user: toPublicUser(user),
+    });
+  } catch (error) {
+    console.error("Staff OTP Error:", error);
+    res.status(500).json({ message: "Server Error" });
+  }
+};
+
+// POST /api/login/otp/resend  { loginTicket }
+const resendStaffLoginOtp = async (req, res) => {
+  try {
+    const user = await readLoginTicket(req.body && req.body.loginTicket);
+    if (!user) return res.status(401).json({ message: "Login expired. Please enter your phone and password again.", restart: true });
+    const r = await callOtp(otpCtl().sendOtp, otpBodyFor(user));
+    res.status(r.code).json(r.body);
+  } catch (error) {
+    console.error("Staff OTP resend Error:", error);
+    res.status(500).json({ message: "Server Error" });
+  }
+};
+
 const loginUser = async (req, res) => {
   try {
     const phone = loginPhone(req.body);
@@ -272,6 +386,19 @@ const loginUser = async (req, res) => {
         return res.status(403).json({ message: "This number is a student account. Please use the Let's Speak student app." });
       }
       return res.status(401).json({ message: "Invalid phone number or password" });
+    }
+
+    // 🔐 TRAINER / MANAGER / ADMIN: password ✔ → OTP to the account's own phone → token.
+    //    New trainer + admin apps send "twoStep": true. Old app versions still log in
+    //    with the password only — until api.env has STAFF_OTP_REQUIRED=true (then they
+    //    are asked to update the app).
+    const isStaff = sideOfRole(user.role) === "staff";
+    const wants2 = req.body.twoStep === true || req.body.twoStep === "true";
+    if (isStaff && (wants2 || staffOtpRequired())) {
+      if (!wants2) {
+        return res.status(426).json({ message: "Please update the app to log in (OTP login is now required)." });
+      }
+      return startStaffOtp(req, res, user);
     }
 
     res.status(200).json({
@@ -596,6 +723,9 @@ const updateStudentStatus = async (req, res) => {
     }
     notifyAdmins(req, "student_update", { userId: String(user._id), by: req.user && String(req.user._id) === String(user._id) ? "student" : "admin", user: toPublicUser(user) });
 
+    // 📅 marked paid / unpaid by hand → keep it in the fee history
+    if (user.feeStatus !== beforeFee) await require("../../utils/feeMonth").saveMonth(user);
+
     // 🔔 fee paid / mode changed
     if (beforeFee !== "paid" && user.feeStatus === "paid") notify.feeApproved(user._id);
     if (beforeMode !== user.mode) notify.modeChanged(user);
@@ -746,6 +876,8 @@ const removePushToken = async (req, res) => {
 };
 
 module.exports = {
+  verifyStaffLoginOtp,
+  resendStaffLoginOtp,
   savePushToken,
   removePushToken,
   registerUser,

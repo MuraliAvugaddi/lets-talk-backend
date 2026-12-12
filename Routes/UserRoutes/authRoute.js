@@ -6,6 +6,8 @@ const { getAppVersion, setAppVersion } = require("../../Controllers/UserContolle
 const {
   registerUser,
   loginUser,
+  verifyStaffLoginOtp,
+  resendStaffLoginOtp,
   resetPassword,
   getUserProfile,
   getAllUsers,
@@ -107,6 +109,8 @@ router.post("/otp/send", otpLimiter, sendOtp);
 router.post("/otp/verify", otpVerifyLimiter, verifyOtp);
 router.post("/register", registerLimiter, registerUser); // staff roles need an admin token (checked inside)
 router.post("/login", loginLimiter, loginUser);
+router.post("/login/otp", otpVerifyLimiter, verifyStaffLoginOtp); // 🔐 trainer / admin: step 2
+router.post("/login/otp/resend", otpLimiter, resendStaffLoginOtp);
 router.post("/reset-password", resetLimiter, resetPassword); // needs Firebase OTP idToken
 router.get("/profile", requireAuth(), getUserProfile);
 // 👤 edit own profile (name, photo, phone with OTP). Online/offline is admin-only.

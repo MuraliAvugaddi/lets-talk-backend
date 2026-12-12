@@ -622,6 +622,13 @@ const leaveOnlineClass = async (req, res) => {
 // No more writes on read: students without a record are returned as
 // "Absent" rows built in memory (nothing is inserted into the database).
 // =====================================================
+// online section for this language ("A", "B" ...), "" when none / Hindi
+const sectionOf = (u, language) => {
+  if (!u || u.role === "teacher" || language === "Hindi") return "";
+  const s = String(u.onlineSection || "").trim().toUpperCase();
+  return s && s !== "NONE" ? s : "";
+};
+
 const getAttendanceSheet = async (req, res) => {
   try {
     const date = normalizeDateKey(req.query.date) || dateKey();
@@ -652,7 +659,7 @@ const getAttendanceSheet = async (req, res) => {
 
     const userIds = [...new Set(records.map((r) => String(r.userId)))];
     const users = await User.find({ _id: { $in: userIds }, role: { $in: roles } })
-      .select("name phone mode role batchTime englishBatch hindiBatch")
+      .select("name phone mode role batchTime englishBatch hindiBatch onlineSection")
       .lean();
     const userMap = new Map(users.map((u) => [String(u._id), u]));
 
@@ -679,6 +686,7 @@ const getAttendanceSheet = async (req, res) => {
           userPhone: u.phone,
           stage: normStage(r.stage),
           studentBatch: timingFor(r, u), // the timing the student attends for this stage
+          section: sectionOf(u, r.language), // online section -> admin Stream filter
         })
       );
     }
@@ -705,7 +713,7 @@ const getAttendanceSheet = async (req, res) => {
       studentQuery.$or = accessFields.flatMap((f) => stageKeys.map((s) => ({ [`${f}.${s}`]: true })));
 
       const students = await User.find(studentQuery)
-        .select("name phone mode batchTime englishBatch hindiBatch englishAccess hindiAccess")
+        .select("name phone mode batchTime englishBatch hindiBatch englishAccess hindiAccess onlineSection")
         .lean();
 
       for (const s of students) {
@@ -731,6 +739,7 @@ const getAttendanceSheet = async (req, res) => {
           date,
           batchTime: hit.batch || "N/A",
           studentBatch: hit.batch || "",
+          section: sectionOf(s, lang),
           status: holidayStudents ? "Holiday" : "Absent",
           holiday: holidayStudents ? holidayStudents.title || "Holiday" : "",
           totalMinutesSpent: 0,

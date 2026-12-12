@@ -155,14 +155,40 @@ const notify = {
       })
     );
   },
-  feeRejected: (userId) => {
-    keep({ kind: "fee", title: "⚠️ Fee screenshot not accepted", message: "Please check and upload your payment screenshot again.", student: userId });
+  // 🗑 the manager removed a screenshot that was approved by mistake → upload again
+  feeRemoved: (userId, reason = "") => {
+    const body = reason
+      ? `${reason} — your payment screenshot was removed. Please upload it again in the app.`
+      : "Your payment screenshot was removed by the manager. Please upload it again in the app.";
+    keep({ kind: "fee", title: "⚠️ Payment screenshot removed", message: body, student: userId });
+    return push.later(() =>
+      push.toUsers(userId, {
+        title: "⚠️ Payment screenshot removed",
+        body,
+        data: { click: "fees", type: "fee" },
+      })
+    );
+  },
+  feeRejected: (userId, reason = "") => {
+    const body = reason
+      ? `${reason} — please upload the correct payment screenshot again in the app.`
+      : "Please check and upload your payment screenshot again.";
+    keep({ kind: "fee", title: "⚠️ Fee screenshot not accepted", message: body, student: userId });
     return push.later(() =>
       push.toUsers(userId, {
         title: "⚠️ Fee screenshot not accepted",
-        body: "Please check and upload your payment screenshot again.",
+        body,
         data: { click: "fees", type: "fee" },
       })
+    );
+  },
+  // ✉️ manager writes to one or many students from the fee screen
+  // ("please upload your fee screenshot", "screenshot not clear, upload again" …)
+  feeMessage: (userIds, text) => {
+    const ids = (Array.isArray(userIds) ? userIds : [userIds]).filter(Boolean);
+    for (const id of ids) keep({ kind: "fee", title: "💳 Message about your fee", message: text, student: id });
+    return push.later(() =>
+      push.toUsers(ids, { title: "💳 Message about your fee", body: text, data: { click: "fees", type: "fee" } })
     );
   },
   feeReminder: () => {

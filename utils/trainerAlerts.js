@@ -42,8 +42,14 @@ const keyOf = (c) => [c.language, c.stage, c.mode, c.section, c.batch].join("|")
 
 const stageLabel = (stage) => String(stage || "").replace(/stage/i, "Stage ");
 
+// 🧩 online English sections are called STREAMS in the apps: A → E1, B → E2 …
+const streamLabel = (s) => {
+  const v = sec(s);
+  return /^[A-E]$/.test(v) ? `Stream E${v.charCodeAt(0) - 64}` : v ? `Stream ${v}` : "";
+};
+
 const classLabel = (c) =>
-  [`${c.language} ${stageLabel(c.stage)}`, c.section ? `Section ${c.section}` : "", c.batch || "", c.mode === "offline" ? "Offline" : ""]
+  [`${c.language} ${stageLabel(c.stage)}`, c.section ? streamLabel(c.section) : "", c.batch || "", c.mode === "offline" ? "Offline" : ""]
     .filter(Boolean)
     .join(" • ");
 
@@ -148,4 +154,34 @@ const studentAdded = (req, student, before = [], reason = "added", extra = null)
   });
 };
 
-module.exports = { classesOf, studentAdded, classLabel };
+/**
+ * 📋 The admin gave a TRAINER a class (or changed it): language / stage / stream / mode.
+ * → phone notification (also when the app is closed) + live pop-up if the app is open.
+ *   before / after = { language, stage, section, mode } of the trainer
+ */
+const trainerAssigned = (req, trainer, before) => {
+  if (!trainer || trainer.role !== "teacher") return;
+  const now = {
+    language: trainer.language || "English",
+    stage: trainer.teacherStage || "",
+    section: sec(trainer.teacherSection),
+    mode: trainer.mode === "offline" ? "offline" : "online",
+  };
+  const was = before || {};
+  const changed = ["language", "stage", "section", "mode"].some((k) => String(was[k] || "") !== String(now[k] || ""));
+  if (!changed) return;
+  const club = /^club$/i.test(now.section);
+  const what = club
+    ? `${now.language} ${stageLabel(now.stage)} Club`
+    : [`${now.language} ${stageLabel(now.stage)}`, now.language === "English" && now.mode === "online" ? streamLabel(now.section) : "", now.mode === "offline" ? "Offline" : "Online"]
+        .filter(Boolean)
+        .join(" • ");
+  const by = req && req.user ? { name: req.user.name, role: req.user.role, mode: req.user.mode } : null;
+  const title = "📋 Your class is assigned";
+  const body = `${byLabel(by)} assigned you to ${what}. Open the app to see your students.`;
+  const io = req && req.io;
+  if (io) io.to(String(trainer._id)).emit("class_assigned", { title, body, ...now });
+  push.later(() => push.toUsers(trainer._id, { title, body, data: { click: "home", type: "class_assigned" } }));
+};
+
+module.exports = { classesOf, studentAdded, classLabel, trainerAssigned, streamLabel };

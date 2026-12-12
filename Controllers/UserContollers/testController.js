@@ -210,7 +210,23 @@ const getResults = async (req, res) => {
     if (!isAll(req.query.stage) && stage) query.stage = { $in: stageVariants(stage) };
 
     const results = await Result.find(query).sort({ completedAt: -1 }).limit(2000).lean();
-    res.status(200).json(results.map(withCreatedAt));
+    // 🧩 each result gets the student's online stream now (A → "Stream E1" in the admin app)
+    const ids = [...new Set(results.map((r) => String(r.userId || "")).filter(isValidId))];
+    const users = ids.length
+      ? await User.find({ _id: { $in: ids } }).select("onlineSection mode").lean()
+      : [];
+    const streamOf = new Map(
+      users.map((u) => {
+        const sec = String(u.onlineSection || "").trim().toUpperCase();
+        return [String(u._id), String(u.mode || "online") !== "offline" && /^[A-E]$/.test(sec) ? sec : ""];
+      })
+    );
+    res.status(200).json(
+      results.map((r) => ({
+        ...withCreatedAt(r),
+        stream: r.language === "Hindi" ? "" : streamOf.get(String(r.userId)) || "",
+      }))
+    );
   } catch (error) {
     console.error("Get Admin Results Error:", error);
     res.status(500).json({ message: "Server Error" });

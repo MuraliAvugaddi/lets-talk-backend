@@ -8,6 +8,10 @@ const {
   verifyFeePayment,
   getPendingFeeSubmissions,
   getAllFeeHistory,
+  getFeeOverview,
+  sendFeeMessage,
+  getStudentFeeMonths,
+  removeFeePayment,
 } = require("../../Controllers/UserContollers/feeController");
 const {
   getPaymentInfo,
@@ -54,6 +58,10 @@ router.delete("/my-screenshot", auth(), deleteMyFeeScreenshot);
 router.post("/verify-fee", requireAuth(...ADMIN), verifyFeePayment);
 router.get("/pending-fees", auth(...ADMIN), getPendingFeeSubmissions);
 router.get("/history", auth(...ADMIN), getAllFeeHistory);
+router.get("/overview", requireAuth(...ADMIN), getFeeOverview); // 🧩 per stage + stream: uploaded / not yet
+router.post("/message", requireAuth(...ADMIN), sendFeeMessage); // ✉️ "please upload again" …
+router.get("/student/:id/months", requireAuth(...ADMIN), getStudentFeeMonths); // 📅 fee month by month
+router.post("/remove-payment", requireAuth(...ADMIN), removeFeePayment); // 🗑 approved by mistake → remove
 
 // 💳 Payment QR + UPI ID (separate for online / offline students)
 const uploadQr = (req, res, next) =>

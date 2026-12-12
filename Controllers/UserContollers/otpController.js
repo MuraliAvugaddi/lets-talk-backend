@@ -34,7 +34,7 @@ const RESEND_SEC = Number(process.env.OTP_RESEND_SEC || 60);
 const MAX_PER_DAY = Number(process.env.OTP_MAX_PER_DAY || 5);
 const MAX_ATTEMPTS = 5;
 const TOKEN_MIN = 15; // otpToken valid for 15 min (time to finish signup / type new password)
-const PURPOSES = ["signup", "reset", "change"]; // change = student changes their phone number
+const PURPOSES = ["signup", "reset", "change", "login"]; // change = student changes their phone number · login = trainer / admin 2-step login (server only)
 
 const cleanPhone = (p) => String(p || "").replace(/\D/g, "").slice(-10);
 const phoneCandidates = (p) => {
@@ -128,6 +128,8 @@ const sendOtp = async (req, res) => {
       });
     }
     if (!PURPOSES.includes(purpose)) return res.status(400).json({ message: "Invalid request." });
+    // 🔐 staff login code: only sent by the server itself after the right password (never from the app)
+    if (purpose === "login" && !req._internal) return res.status(400).json({ message: "Invalid request." });
 
     // 👥 signup / change happen in the STUDENT app → only a student account blocks the number
     //    (a trainer may also make a student account on their own number)
@@ -242,6 +244,7 @@ const sendOtp = async (req, res) => {
 const verifyOtp = async (req, res) => {
   try {
     const purpose = String(req.body.purpose || "").toLowerCase();
+    if (purpose === "login" && !req._internal) return res.status(400).json({ message: "Invalid request." });
     const p = req.body.countryCode ? fromParts(req.body.countryCode, req.body.number || req.body.phone) : null;
     const phone = p ? p.key : cleanPhone(req.body.phone);
     const otp = String(req.body.otp || "").replace(/\D/g, "");
