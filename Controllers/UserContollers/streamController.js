@@ -1,4 +1,5 @@
 const { StreamClient } = require("@stream-io/node-sdk");
+const { streamName } = require("../../utils/streamName"); // 🧩 A → "Stream E1"
 const User = require("../../Models/users");
 const { isValidId, STAFF_ROLES, ADMIN_ROLES, normStage, normLanguage } = require("../../utils/normalize");
 const { getModes, rainCovers } = require("../../utils/classMode");
@@ -237,7 +238,7 @@ const prepareCall = async (req, res) => {
       if (staff && eff.mergedInto && user.role === "teacher") {
         // Section B's trainer while B is merged into A
         return res.status(409).json({
-          error: `Section ${String(own).toUpperCase()} is merged into Section ${eff.mergedInto} right now — your students are in Section ${eff.mergedInto}'s class. Tap "I'm back — unmerge" to teach your own class.`,
+          error: `${streamName(own)} is merged into ${streamName(eff.mergedInto)} right now — your students are in ${streamName(eff.mergedInto)}'s class. Tap "I'm back — unmerge" to teach your own class.`,
           merged: true,
           mergedInto: eff.mergedInto,
           mergeId: eff.mergeId,

@@ -67,8 +67,14 @@ const evaluateTeacherStatus = (when, mode = "online") => rules.trainerArrival(is
 const evaluateStudentBatchStatus = (when, batchTimeStr) =>
   rules.studentArrival(istMinutesOfDay(when), batchTimeStr || DEFAULT_BATCH).status;
 
+// 🌍 student living outside India (USA, Japan, Dubai …): India class times fall at odd hours
+// for them, so they join whichever class they can → never "Late", never "other timing".
+// They are still Absent if they join no class that day, and still need 45 min for Present.
+const isAbroad = (u) => !!u && u.role === "student" && String(u.countryCode || "91").replace(/\D/g, "") !== "91";
+
 /** { status, lateByMinutes } for this person arriving now */
 const arrivalInfo = (user, when, batchTime) => {
+  if (isAbroad(user)) return { status: "Present", lateByMinutes: 0 };
   const mins = istMinutesOfDay(when);
   // 🗣 club trainer: no class timing → always Present when she starts the club
   if (require("../../utils/club").isClubTrainer(user)) return { status: "Present", lateByMinutes: 0 };
@@ -326,7 +332,7 @@ const joinOnlineClass = async (req, res) => {
     let otherBatch = false;
     let joinedBatch = "";
     let arrivalBatch = batchTime;
-    if (user.role === "student" && process.env.ENFORCE_BATCH_WINDOW !== "false") {
+    if (user.role === "student" && !isAbroad(user) && process.env.ENFORCE_BATCH_WINDOW !== "false") {
       const own = stageBatch(user, language, stage);
       const mins = istMinutesOfDay(now);
       if (own && !inBatchWindow(own, mins)) {
@@ -659,7 +665,7 @@ const getAttendanceSheet = async (req, res) => {
 
     const userIds = [...new Set(records.map((r) => String(r.userId)))];
     const users = await User.find({ _id: { $in: userIds }, role: { $in: roles } })
-      .select("name phone mode role batchTime englishBatch hindiBatch onlineSection")
+      .select("name phone countryCode mode role batchTime englishBatch hindiBatch onlineSection")
       .lean();
     const userMap = new Map(users.map((u) => [String(u._id), u]));
 
@@ -687,6 +693,8 @@ const getAttendanceSheet = async (req, res) => {
           stage: normStage(r.stage),
           studentBatch: timingFor(r, u), // the timing the student attends for this stage
           section: sectionOf(u, r.language), // online section -> admin Stream filter
+          abroad: isAbroad(u), // 🌍 outside India
+          countryCode: u.countryCode || "91",
         })
       );
     }
@@ -713,7 +721,7 @@ const getAttendanceSheet = async (req, res) => {
       studentQuery.$or = accessFields.flatMap((f) => stageKeys.map((s) => ({ [`${f}.${s}`]: true })));
 
       const students = await User.find(studentQuery)
-        .select("name phone mode batchTime englishBatch hindiBatch englishAccess hindiAccess onlineSection")
+        .select("name phone countryCode role mode batchTime englishBatch hindiBatch englishAccess hindiAccess onlineSection")
         .lean();
 
       for (const s of students) {
@@ -740,6 +748,8 @@ const getAttendanceSheet = async (req, res) => {
           batchTime: hit.batch || "N/A",
           studentBatch: hit.batch || "",
           section: sectionOf(s, lang),
+          abroad: isAbroad({ ...s, role: "student" }), // 🌍 outside India
+          countryCode: s.countryCode || "91",
           status: holidayStudents ? "Holiday" : "Absent",
           holiday: holidayStudents ? holidayStudents.title || "Holiday" : "",
           totalMinutesSpent: 0,
@@ -1405,6 +1415,8 @@ const autoMarkAbsent = async (req, res) => {
 };
 
 module.exports = {
+  _isAbroad: isAbroad,
+  _arrivalInfo: arrivalInfo,
   offlineBatchFor,
   _assembly: { assemblyStagesOf },
   markAttendance,

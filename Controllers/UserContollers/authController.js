@@ -34,7 +34,7 @@ const notify = require("../../utils/notify");
 const trainerAlerts = require("../../utils/trainerAlerts"); // 👋 tell trainers about new students
 const push = require("../../utils/push");
 const stageAccess = require("../../utils/stageAccess");
-const { sideOfRole, appSide, sideFilter } = require("../../utils/accountSide"); // 👥 student + trainer on one number
+const { sideOfRole, appSide, sideFilter, appPrefers, sameKindFilter } = require("../../utils/accountSide"); // 👥 student + trainer + manager + admin on one number
 
 const cleanPhone = (phone) => String(phone || "").replace(/\D/g, "").slice(-10);
 
@@ -80,6 +80,22 @@ const toPublicUser = (user) => ({
 // Only admins should see "student_update" events, not all 2,000 phones
 const notifyAdmins = (req, event, payload) => {
   if (req.io) req.io.to("admin_room").emit(event, payload);
+};
+
+// =====================================================
+// 🛟 MISSED THE 1st? (server restarting at 00:00) → do the monthly reset now.
+// Runs every hour, only on the 1st–3rd of a month, and only when last month was
+// not archived yet (FeeHistory has no row for it) → it can never reset twice.
+// =====================================================
+const catchUpMonthlyReset = async (now = new Date()) => {
+  const day = require("../../utils/time").istParts(now).day;
+  if (day > 3) return false;
+  const prev = monthKey(now, -1);
+  const done = await FeeHistory.exists({ monthYear: prev });
+  if (done) return false;
+  console.log(`🛟 Monthly fee reset was missed for ${prev} → running it now`);
+  await resetMonthlyFeesForNewMonth();
+  return true;
 };
 
 // =====================================================
@@ -184,17 +200,18 @@ const registerUser = async (req, res) => {
       }
     }
 
-    // 👥 a trainer may ALSO have a student account on the same number (and the other way round),
-    //    but never two students or two staff accounts on one number
+    // 👥 one number may have a student + trainer + manager + admin account (one of each),
+    //    e.g. the admin also makes a trainer account on his own number to test the trainer app
     const side = sideOfRole(requestedRole);
-    const userExists = await User.findOne({ phone: { $in: phoneCandidates(phone) }, ...sideFilter(side) })
+    const userExists = await User.findOne({ phone: { $in: phoneCandidates(phone) }, ...sameKindFilter(requestedRole) })
       .select("_id")
       .lean();
     if (userExists) {
+      const kind = { teacher: "trainer", manager: "manager", admin: "admin" }[requestedRole];
       return res.status(400).json({
         message: side === "student"
           ? "A student account with this phone number already exists. Please log in."
-          : "A staff account with this phone number already exists.",
+          : `A ${kind} account with this phone number already exists.`,
       });
     }
 
@@ -232,7 +249,7 @@ const registerUser = async (req, res) => {
     });
   } catch (error) {
     if (error && error.code === 11000) {
-      return res.status(400).json({ message: "User with this phone number already exists." });
+      return res.status(400).json({ message: "This phone number already has this kind of account." });
     }
     console.error("Register Error:", error);
     res.status(500).json({ message: "Server Error" });
@@ -245,12 +262,21 @@ const registerUser = async (req, res) => {
 // student app → student account, trainer / manager app → staff account.
 // That account doesn't exist → the other one (same as before: trainers could open the student app).
 // Old apps (no "app") → staff account first (student accounts on a trainer's number are new).
-const pickLogin = (matching, side) => {
+const pickLogin = (matching, side, prefers = ["teacher", "manager", "admin"]) => {
   if (!matching.length) return null;
+  // one number, several staff accounts → trainer app = trainer account, admin panel = admin / manager
+  const staffFirst = () => {
+    for (const role of prefers) {
+      const u = matching.find((a) => a.role === role);
+      if (u) return u;
+    }
+    return null;
+  };
   // 🔒 student app → only a student account; trainer/manager app → only a staff account
-  if (side) return matching.find((u) => sideOfRole(u.role) === side) || null;
+  if (side === "student") return matching.find((u) => sideOfRole(u.role) === "student") || null;
+  if (side === "staff") return staffFirst();
   // old app versions (no "app" field) → staff first, like before
-  return matching.find((u) => sideOfRole(u.role) === "staff") || matching[0];
+  return staffFirst() || matching[0];
 };
 
 // =====================================================
@@ -374,7 +400,7 @@ const loginUser = async (req, res) => {
       if (await bcrypt.compare(String(password), a.password)) matching.push(a);
     }
     const side = appSide(req);
-    const user = pickLogin(matching, side);
+    const user = pickLogin(matching, side, appPrefers(req));
     if (!user) {
       // right password, but the account belongs to the other app
       if (matching.length && side === "student") {
@@ -894,5 +920,6 @@ module.exports = {
   getBatches,
   updateMyBatchTime,
   resetMonthlyFeesForNewMonth,
+  catchUpMonthlyReset,
   toPublicUser,
 };

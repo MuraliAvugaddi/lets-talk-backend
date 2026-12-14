@@ -414,6 +414,7 @@ const getAllFeeHistory = async (req, res) => {
       students: withLanguage(students),
       currentMonth: currentLiveSummary,
       history: [currentLiveSummary, ...historyRecords],
+      months: await reportMonths(), // 📅 Dec 2026 (this month) · Nov 2026 · … → month picker
     });
   } catch (error) {
     console.error("Get Fee History Error:", error);
@@ -520,6 +521,64 @@ const sendFeeMessage = async (req, res) => {
     res.status(200).json({ success: true, sent: to.length, message: `Message sent to ${to.length} student${to.length === 1 ? "" : "s"}.` });
   } catch (error) {
     console.error("Fee message error:", error);
+    res.status(500).json({ message: "Server Error" });
+  }
+};
+
+// =====================================================
+// MANAGER: fee screenshots of a PAST month (History tab → "Nov 2026")
+// GET /api/fee/history/month?month=11-2026
+// On the 1st the live list starts empty for the new month (January shows only
+// January). December stays here — every student's screenshots, amounts, status.
+// =====================================================
+const STATUS_OF_MONTH = { paid: "verified", partial: "partial", pending: "pending_verification", rejected: "rejected", not_paid: "not_submitted" };
+const getFeeHistoryMonth = async (req, res) => {
+  try {
+    const month = String((req.query && req.query.month) || "").trim();
+    if (!feeMonth.isMonthKey(month)) return res.status(400).json({ message: "month must look like 11-2026" });
+    const [records, months] = await Promise.all([FeeMonth.find({ monthYear: month }).lean(), reportMonths()]);
+    const summary = { total: 0, paid: 0, partial: 0, pending: 0, rejected: 0, notPaid: 0, amount: 0 };
+    const students = [];
+    for (const r of records) {
+      if (r.status === "paused") continue; // dropout that month
+      summary.total++;
+      summary.amount += money(r.amountPaid);
+      if (r.status === "paid") summary.paid++;
+      else if (r.status === "partial") summary.partial++;
+      else if (r.status === "pending") summary.pending++;
+      else if (r.status === "rejected") summary.rejected++;
+      else summary.notPaid++;
+      const payments = (r.payments || []).map((p) => ({ ...p, amount: money(p.amount) }));
+      const lastAt = payments.length ? payments[payments.length - 1].at : null;
+      students.push({
+        _id: r.student,
+        name: r.name || "",
+        phone: r.phone || "",
+        mode: r.mode || "online",
+        englishStages: r.englishStages || [],
+        hindiStages: r.hindiStages || [],
+        stream: r.stream || "",
+        language: (r.englishStages || []).length && (r.hindiStages || []).length ? "Both" : (r.hindiStages || []).length ? "Hindi" : "English",
+        feeLanguage: (payments[0] && payments[0].language) || "",
+        feePaymentStatus: STATUS_OF_MONTH[r.status] || "not_submitted",
+        feeStatus: r.status === "paid" ? "paid" : "unpaid",
+        feeAmountDue: money(r.amountDue),
+        feeAmountPaid: money(r.amountPaid),
+        feeBalance: Math.max(money(r.amountDue) - money(r.amountPaid), 0),
+        feePayments: payments,
+        feePending: [],
+        feePaymentScreenshot: r.screenshot || (payments.length ? payments[payments.length - 1].screenshot : ""),
+        feeSubmittedAt: lastAt || r.updatedAt || null,
+        lastFeePaymentDate: lastAt,
+        paymentNumber: payments.length,
+        monthYear: month,
+        pastMonth: true, // read-only in the admin app
+      });
+    }
+    students.sort((a, b) => new Date(b.feeSubmittedAt || 0) - new Date(a.feeSubmittedAt || 0));
+    res.status(200).json({ success: true, monthYear: month, label: feeMonth.labelOf(month), months, summary, students });
+  } catch (error) {
+    console.error("Fee history month error:", error);
     res.status(500).json({ message: "Server Error" });
   }
 };
@@ -644,6 +703,7 @@ const getStudentFeeMonths = async (req, res) => {
 };
 
 module.exports = {
+  getFeeHistoryMonth,
   removeFeePayment,
   getStudentFeeMonths,
   getFeeOverview,

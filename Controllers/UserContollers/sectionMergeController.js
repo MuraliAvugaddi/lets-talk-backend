@@ -12,6 +12,7 @@
 //   Admin unmerges (or Section B's trainer taps "I'm back") → B students go back to B.
 // =====================================================
 const SectionMerge = require("../../Models/sectionMerge");
+const { streamName } = require("../../utils/streamName"); // 🧩 A → "Stream E1"
 const User = require("../../Models/users");
 const { normStage, normSection, isValidId, ADMIN_ROLES } = require("../../utils/normalize");
 
@@ -137,7 +138,7 @@ const mergeSections = async (req, res) => {
     const hostIsGuest = active.find((m) => m.guestSection === hostSection);
     if (hostIsGuest) {
       return res.status(409).json({
-        message: `Section ${hostSection} is already merged into Section ${hostIsGuest.hostSection}. Unmerge it first, or choose Section ${hostIsGuest.hostSection} as the host.`,
+        message: `${streamName(hostSection)} is already merged into ${streamName(hostIsGuest.hostSection)}. Unmerge it first, or choose ${streamName(hostIsGuest.hostSection)} as the host.`,
       });
     }
     // A guest can't be hosting other sections
@@ -145,7 +146,7 @@ const mergeSections = async (req, res) => {
       const hosting = active.filter((m) => m.hostSection === g).map((m) => m.guestSection);
       if (hosting.length) {
         return res.status(409).json({
-          message: `Section ${g} is hosting Section ${hosting.join(", ")} right now. Unmerge those first.`,
+          message: `${streamName(g)} is hosting ${hosting.map(streamName).join(", ")} right now. Unmerge those first.`,
         });
       }
     }
@@ -168,7 +169,7 @@ const mergeSections = async (req, res) => {
     const merges = await SectionMerge.find({ language: LANGUAGE, isActive: true }).sort({ stage: 1, hostSection: 1 }).lean();
     res.status(200).json({
       success: true,
-      message: `Section ${guests.join(", ")} now ${guests.length > 1 ? "join" : "joins"} Section ${hostSection}'s class.`,
+      message: `${guests.map(streamName).join(", ")} now ${guests.length > 1 ? "join" : "joins"} ${streamName(hostSection)}'s class.`,
       merges: await enrich(merges),
     });
   } catch (error) {
@@ -204,7 +205,7 @@ const cancelMerge = async (req, res) => {
       hostSection: merge.hostSection,
       guestSections: [merge.guestSection],
     });
-    res.status(200).json({ success: true, message: `Section ${merge.guestSection} is back in its own class.` });
+    res.status(200).json({ success: true, message: `${streamName(merge.guestSection)} is back in its own class.` });
   } catch (error) {
     console.error("Cancel Merge Error:", error);
     res.status(500).json({ message: "Server Error" });

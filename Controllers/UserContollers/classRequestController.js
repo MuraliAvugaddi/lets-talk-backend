@@ -13,6 +13,7 @@
 // Trainers NEVER see the student's phone number — only managers do.
 // =====================================================
 const mongoose = require("mongoose");
+const { streamName } = require("../../utils/streamName"); // 🧩 A → "Stream E1"
 const ClassRequest = require("../../Models/classRequest");
 const User = require("../../Models/users");
 const { STAGES, isLive } = require("../../utils/stageAccess");
@@ -63,7 +64,7 @@ const secKey = (v) =>
 const stageNo = (st) => String(st || "").replace("stage", "");
 const modeOf = (u) => (String(u.mode || "online").toLowerCase() === "offline" ? "offline" : "online");
 const classLabel = (r) =>
-  `${r.language} • Stage ${stageNo(r.stage)}${r.section && secKey(r.section) !== "none" ? ` • Section ${String(r.section).replace(/section/i, "").trim().toUpperCase()}` : ""} • ${r.mode === "offline" ? "Offline" : "Online"}`;
+  `${r.language} • Stage ${stageNo(r.stage)}${r.section && secKey(r.section) !== "none" ? ` • ${streamName(r.section)}` : ""} • ${r.mode === "offline" ? "Offline" : "Online"}`;
 
 // ---------------------------------------------------------------
 // who teaches this class?

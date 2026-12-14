@@ -129,7 +129,7 @@ userSchema.post(["updateOne", "findOneAndUpdate", "replaceOne"], function () {
 });
 userSchema.post(["updateMany", "deleteMany", "bulkWrite"], () => userCache.clearAll());
 
-userSchema.index({ phone: 1, role: 1 }, { unique: true }); // 👥 one student + one trainer account per number
+userSchema.index({ phone: 1, role: 1 }, { unique: true }); // 👥 one account of each kind (student / teacher / manager / admin) per number
 userSchema.index({ role: 1, mode: 1 });
 userSchema.index({ feePaymentStatus: 1 });
 userSchema.index({ role: 1, onlineSection: 1 });

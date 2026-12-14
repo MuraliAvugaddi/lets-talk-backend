@@ -25,6 +25,7 @@
 //   POST /api/chat/:id/solve            { note? }  manager / admin
 // =====================================================
 const mongoose = require("mongoose");
+const { streamName } = require("../../utils/streamName"); // 🧩 A → "Stream E1"
 const ChatThread = require("../../Models/chatThread");
 const ChatMessage = require("../../Models/chatMessage");
 const User = require("../../Models/users");
@@ -56,7 +57,7 @@ const sectionFor = (u, language) =>
     ? String(u.onlineSection).replace(/section/i, "").trim().toUpperCase()
     : "";
 const classLabel = (t) =>
-  `${t.language} • Stage ${stageNo(t.stage)}${t.section ? ` • Section ${t.section}` : ""} • ${t.mode === "offline" ? "Offline" : "Online"}`;
+  `${t.language} • Stage ${stageNo(t.stage)}${t.section ? ` • ${streamName(t.section)}` : ""} • ${t.mode === "offline" ? "Offline" : "Online"}`;
 const preview = (s) => {
   const t = String(s || "").replace(/\s+/g, " ").trim();
   return t.length > 90 ? `${t.slice(0, 87)}…` : t;

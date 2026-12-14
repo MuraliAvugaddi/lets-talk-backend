@@ -50,7 +50,7 @@ const classModeRoutes = require("./Routes/UserRoutes/classModeRoute");
 const rtcRoutes = require("./Routes/UserRoutes/rtcRoute");
 
 const { autoMarkAbsent } = require("./Controllers/UserContollers/attendanceController");
-const { resetMonthlyFeesForNewMonth } = require("./Controllers/UserContollers/authController");
+const { resetMonthlyFeesForNewMonth, catchUpMonthlyReset } = require("./Controllers/UserContollers/authController");
 
 // =====================================================
 // APP + SOCKET.IO
@@ -258,6 +258,20 @@ const monthlyFeeCron = schedule(
   cronOptions
 );
 
+// 🛟 server was restarting at 00:00 on the 1st → do the monthly reset within the hour
+const monthlyFeeCatchUp = schedule(
+  "20 * 1-3 * *",
+  async () => {
+    try {
+      if (mongoose.connection.readyState !== 1) return;
+      await catchUpMonthlyReset();
+    } catch (e) {
+      console.error("Monthly reset catch-up:", e.message);
+    }
+  },
+  cronOptions
+);
+
 // 🔔 10:00 AM on the 1st → "please pay this month's fee"
 const feeReminderCron = schedule(
   "0 10 1 * *",
@@ -321,6 +335,7 @@ const shutdown = async () => {
   try {
     autoAbsentCron.stop();
     monthlyFeeCron.stop();
+    monthlyFeeCatchUp.stop();
     feeReminderCron.stop();
     specialClassCron.stop();
     tempModeCron.stop();
@@ -346,6 +361,7 @@ if (require.main === module) startServer();
 const stopCrons = () => {
   autoAbsentCron.stop();
   monthlyFeeCron.stop();
+  monthlyFeeCatchUp.stop();
   feeReminderCron.stop();
   specialClassCron.stop();
   tempModeCron.stop();

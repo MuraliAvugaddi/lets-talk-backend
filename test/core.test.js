@@ -522,7 +522,7 @@ test("best student: class keys, score and ranking", () => {
   const { _internal } = require("../Controllers/UserContollers/bestStudentController");
   const on = _internal.classKey({ mode: "online", onlineSection: "b" }, "English", "stage1");
   assert.equal(on.key, "English|stage1|online|B");
-  assert.equal(on.label, "English • Stage 1 • Online • Section B");
+  assert.equal(on.label, "English • Stage 1 • Online • Stream E2");
   const off = _internal.classKey({ mode: "offline", onlineSection: "B" }, "English", "stage1");
   assert.equal(off.key, "English|stage1|offline|"); // offline has no sections
   assert.equal(_internal.classKey({ mode: "online" }, "Hindi", "stage2").key, "Hindi|stage2|online|");

@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { streamName } = require("../../utils/streamName"); // 🧩 A → "Stream E1"
 const Attendance = require("../../Models/attendance");
 const User = require("../../Models/users");
 const Practice = require("../../Models/practice");
@@ -12,7 +13,7 @@ const { enabledStageTimings } = require("../../utils/batches");
 // GET /api/leaderboard/best-students?year=2026&month=10
 //
 // Classes (each has its own best student):
-//   • English ONLINE  → per stage + section   ("English • Stage 1 • Online • Section B")
+//   • English ONLINE  → per stage + section   ("English • Stage 1 • Online • Stream E2")
 //   • English OFFLINE → per stage             (offline has no sections)
 //   • Hindi           → per stage + online / offline
 // Plus ONE best student for ALL of English (every stage, online + offline) and ONE for ALL of Hindi.
@@ -70,7 +71,7 @@ const classKey = (user, language, stage) => {
   const n = String(stage).replace("stage", "");
   const label =
     language === "English" && mode === "online"
-      ? `English • Stage ${n} • Online • ${section === "None" ? "No section" : `Section ${section}`}`
+      ? `English • Stage ${n} • Online • ${section === "None" ? "No stream" : streamName(section)}`
       : `${language} • Stage ${n} • ${mode === "online" ? "Online" : "Offline"}`;
   return { key: `${language}|${stage}|${mode}|${section}`, language, stage, mode, section, label };
 };

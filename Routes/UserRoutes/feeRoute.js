@@ -12,6 +12,7 @@ const {
   sendFeeMessage,
   getStudentFeeMonths,
   removeFeePayment,
+  getFeeHistoryMonth,
 } = require("../../Controllers/UserContollers/feeController");
 const {
   getPaymentInfo,
@@ -62,6 +63,7 @@ router.get("/overview", requireAuth(...ADMIN), getFeeOverview); // 🧩 per stag
 router.post("/message", requireAuth(...ADMIN), sendFeeMessage); // ✉️ "please upload again" …
 router.get("/student/:id/months", requireAuth(...ADMIN), getStudentFeeMonths); // 📅 fee month by month
 router.post("/remove-payment", requireAuth(...ADMIN), removeFeePayment); // 🗑 approved by mistake → remove
+router.get("/history/month", requireAuth(...ADMIN), getFeeHistoryMonth); // 📅 screenshots of a past month
 
 // 💳 Payment QR + UPI ID (separate for online / offline students)
 const uploadQr = (req, res, next) =>
