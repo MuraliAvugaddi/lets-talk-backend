@@ -66,7 +66,43 @@ const tidy = (user) => {
     const done = plain(user[f.done]);
     for (const s of STAGES) if (access[s]) done[s] = false;
     user[f.done] = done;
+    // a stage switched ON again (admin corrected it) → not "course completed" any more
+    if (STAGES.some((s) => access[s]) && user[language === "Hindi" ? "hindiCompletedAt" : "englishCompletedAt"]) {
+      user[language === "Hindi" ? "hindiCompletedAt" : "englishCompletedAt"] = null;
+    }
   }
 };
 
-module.exports = { STAGES, fields, plain, allOff, anyOn, highestOn, nextStage, label, isLive, hasMaterial, liveBlockReason, tidy };
+/** done map gets every stage from Stage 1 up to the highest stage the student had (dropout at Stage 4 → 1…4 material) */
+const fillDoneUpTo = (user, language) => {
+  const f = fields(language);
+  const done = plain(user[f.done]);
+  const access = plain(user[f.access]);
+  const top = [...STAGES].reverse().find((s) => done[s] || access[s]);
+  if (!top) return false;
+  for (const s of STAGES) {
+    if (!access[s]) done[s] = done[s] || s <= top;
+  }
+  user[f.done] = done;
+  return true;
+};
+
+const completedField = (language) => (language === "Hindi" ? "hindiCompletedAt" : "englishCompletedAt");
+
+/** 🎓 Course completed: all 7 stages = study material, no live class, date saved */
+const completeCourse = (user, language, at = new Date()) => {
+  const f = fields(language);
+  user[f.access] = allOff();
+  user[f.done] = Object.fromEntries(STAGES.map((s) => [s, true]));
+  user[completedField(language)] = at;
+};
+
+/** finished the course? (date saved, or the old way: Stage 7 finished + nothing current) */
+const isCompleted = (user, language) => {
+  if (!user || user.isDropout) return false;
+  if (user[completedField(language)]) return true;
+  const f = fields(language);
+  return plain(user[f.done]).stage7 && !anyOn(user[f.access]);
+};
+
+module.exports = { fillDoneUpTo, completedField, completeCourse, isCompleted, STAGES, fields, plain, allOff, anyOn, highestOn, nextStage, label, isLive, hasMaterial, liveBlockReason, tidy };

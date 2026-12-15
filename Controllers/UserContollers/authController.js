@@ -72,6 +72,8 @@ const toPublicUser = (user) => ({
   englishDone: user.englishDone,
   hindiDone: user.hindiDone,
   isDropout: !!user.isDropout,
+  englishCompletedAt: user.englishCompletedAt || null, // 🎓 course completed → all material, no class
+  hindiCompletedAt: user.hindiCompletedAt || null,
   feeStatus: user.feeStatus,
   modeBase: user.modeBase || "",
   modeTempUntil: user.modeTempUntil || null,

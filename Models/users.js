@@ -40,6 +40,9 @@ const userSchema = new mongoose.Schema(
     photoUrl: { type: String, default: "" },
     photoPublicId: { type: String, default: "" },
     droppedAt: { type: Date, default: null },
+    // 🎓 Course completed (finished Stage 7, or admin marked it): every stage's material open, no live class
+    englishCompletedAt: { type: Date, default: null },
+    hindiCompletedAt: { type: Date, default: null },
 
     onlineSection: { type: String, default: "None", trim: true },
     // Default class timing chosen at signup, e.g. "05:30 AM - 07:00 AM" (see utils/batches.js). "" = not chosen.

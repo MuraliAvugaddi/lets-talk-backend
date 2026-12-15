@@ -148,6 +148,18 @@ router.get("/admin/dropout", requireAuth(...ADMIN), dropoutDetail);
 // 🎓 promote: old stage → finished (material only), next stage → current (live class)
 router.get("/admin/promote/candidates", requireAuth(...ADMIN), promoteCandidates);
 router.post("/admin/promote", requireAuth(...ADMIN), promoteStudents);
+// 📝 trainer → "Promote / Stay back / Dropout / Need to talk" → admin approves (stream chosen by admin)
+const promoReq = require("../../Controllers/UserContollers/promotionRequestController");
+router.get("/trainer/promotions/students", requireAuth("teacher"), promoReq.myStudents);
+router.post("/trainer/promotions", requireAuth("teacher"), promoReq.submit);
+router.get("/admin/promotion-requests", requireAuth(...ADMIN), promoReq.listRequests);
+router.get("/admin/promotion-requests/stream-load", requireAuth(...ADMIN), promoReq.streamLoad);
+router.post("/admin/promotion-requests/decide", requireAuth(...ADMIN), promoReq.decide);
+router.post("/admin/promotion-requests/note", requireAuth(...ADMIN), promoReq.addNote);
+// 🎓 course completed: list + Student Control button
+const courseDone = require("../../Controllers/UserContollers/courseCompletedController");
+router.get("/admin/course-completed", requireAuth(...ADMIN), courseDone.listCompleted);
+router.post("/admin/course-complete", requireAuth(...ADMIN), courseDone.markCompleted);
 
 // 👋 trainer bell: "new student in your class"
 router.get("/trainer/alerts", requireAuth(...STAFF), listMyAlerts);

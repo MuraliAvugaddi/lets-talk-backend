@@ -14,6 +14,7 @@ ClassRequest.countDocuments = async (q) => (q.status === "escalated" ? 3 : 0);
 const ChatThread = require("../Models/chatThread");
 ChatThread.countDocuments = async (q) => (q.status === "with_manager" ? 2 : 0); // 💬 chats waiting for the manager
 Feedback.countDocuments = async (q) => (seen.fb = q, 5);
+require("../Models/promotionRequest").countDocuments = async (q) => (q.status === "pending" ? 6 : 0); // 📝 trainer promotions
 
 const b = require("../Controllers/UserContollers/adminBadgeController");
 const call = (query) =>
@@ -34,6 +35,9 @@ test("badges: needs access, fee screenshots, trainer tests, requests with manage
   // needs access = student, not dropout, every English + Hindi stage closed (14 checks)
   assert.equal(seen.students.role, "student");
   assert.equal(seen.students.$and.length, 14);
+  // 🎓 course-completed students have no stage open on purpose → not counted
+  assert.equal(seen.students.$nor.length, 4);
+  assert.equal(r.body.promotions, 6);
   r = await call({}); // never opened Feedback on this device → 0, not "all feedback ever"
   assert.equal(r.body.feedback, 0);
 });

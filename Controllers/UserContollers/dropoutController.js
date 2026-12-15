@@ -16,7 +16,7 @@ const Attendance = require("../../Models/attendance");
 const Practice = require("../../Models/practice");
 const Result = require("../../Models/result");
 const { normLanguage, normStage, isValidId, escapeRegex, isAll } = require("../../utils/normalize");
-const { STAGES, allOff, plain } = require("../../utils/stageAccess");
+const { STAGES, allOff, plain, fillDoneUpTo } = require("../../utils/stageAccess");
 const push = require("../../utils/push");
 const trainerAlerts = require("../../utils/trainerAlerts"); // 👋 trainers see the student is back
 const merge = (a, b) => Object.fromEntries(STAGES.map((s) => [s, plain(a)[s] || plain(b)[s]]));
@@ -57,6 +57,51 @@ const tellEveryone = (req, user) => {
   req.io.to("admin_room").emit("dropout_update", { userId: String(user._id), isDropout: user.isDropout });
 };
 
+/**
+ * 🚪 Drop one student (shared by the admin's Dropout button and approved trainer requests).
+ * Saves the Dropout row, switches live class off, opens study material from Stage 1 up to
+ * the stage they stopped (dropout at Stage 4 → Stage 1…4 material). Returns the Dropout row.
+ */
+const applyDropout = async (req, user, { language, stage, reason, reasonType = "", via = "" }) => {
+  const drop = await Dropout.create({
+    userId: user._id,
+    name: user.name,
+    phone: user.phone,
+    mode: user.mode,
+    onlineSection: user.onlineSection,
+    batchTime: user.batchTime,
+    joinedAt: user.createdAt,
+    language,
+    stage,
+    reason: String(reason).slice(0, 500),
+    reasonType: String(reasonType || "").slice(0, 40),
+    via: String(via || "").slice(0, 120), // e.g. "Trainer Suresh (promotion review)"
+    englishAccess: plain(user.englishAccess),
+    hindiAccess: plain(user.hindiAccess),
+    englishDone: plain(user.englishDone),
+    hindiDone: plain(user.hindiDone),
+    feeStatus: user.feeStatus,
+    lastFeePaymentDate: user.lastFeePaymentDate,
+    monthsPending: monthsPending(user),
+    droppedBy: req.user ? req.user._id : null,
+    droppedByName: req.user ? req.user.name || "" : "",
+  });
+
+  // 🔒 live class off — 📚 Stage 1 … stopped stage stays open as study material
+  user.englishDone = merge(user.englishDone, user.englishAccess);
+  user.hindiDone = merge(user.hindiDone, user.hindiAccess);
+  fillDoneUpTo(user, "English");
+  fillDoneUpTo(user, "Hindi");
+  user.englishAccess = allOff();
+  user.hindiAccess = allOff();
+  user.isDropout = true;
+  user.droppedAt = new Date();
+  await user.save();
+  tellEveryone(req, user);
+  push.later(() => push.syncTopics(user)); // 🔕 no class / fee / notice pushes
+  return drop;
+};
+
 // POST /admin/dropout
 const markDropout = async (req, res) => {
   try {
@@ -72,40 +117,7 @@ const markDropout = async (req, res) => {
     if (!user || user.role !== "student") return res.status(404).json({ message: "Student not found" });
     if (user.isDropout) return res.status(409).json({ message: "This student is already marked as dropout" });
 
-    const drop = await Dropout.create({
-      userId: user._id,
-      name: user.name,
-      phone: user.phone,
-      mode: user.mode,
-      onlineSection: user.onlineSection,
-      batchTime: user.batchTime,
-      joinedAt: user.createdAt,
-      language,
-      stage,
-      reason: reason.slice(0, 500),
-      reasonType: String(reasonType || "").slice(0, 40),
-      englishAccess: plain(user.englishAccess),
-      hindiAccess: plain(user.hindiAccess),
-      englishDone: plain(user.englishDone),
-      hindiDone: plain(user.hindiDone),
-      feeStatus: user.feeStatus,
-      lastFeePaymentDate: user.lastFeePaymentDate,
-      monthsPending: monthsPending(user),
-      droppedBy: req.user ? req.user._id : null,
-      droppedByName: req.user ? req.user.name || "" : "",
-    });
-
-    // 🔒 live class off — 📚 every stage the student had stays open as study material
-    user.englishDone = merge(user.englishDone, user.englishAccess);
-    user.hindiDone = merge(user.hindiDone, user.hindiAccess);
-    user.englishAccess = allOff();
-    user.hindiAccess = allOff();
-    user.isDropout = true;
-    user.droppedAt = new Date();
-    await user.save();
-    tellEveryone(req, user);
-    push.later(() => push.syncTopics(user)); // 🔕 no class / fee / notice pushes
-
+    const drop = await applyDropout(req, user, { language, stage, reason, reasonType });
     res.status(200).json({
       message: `${user.name} marked as dropout. Live class, tests, fees and notifications are off. Study material stays open.`,
       dropout: drop,
@@ -339,5 +351,6 @@ module.exports = {
   addDropoutNote,
   listDropouts,
   dropoutDetail,
+  applyDropout,
   _internal: { monthsPending },
 };

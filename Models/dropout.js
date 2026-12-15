@@ -28,7 +28,8 @@ const dropoutSchema = new mongoose.Schema(
     language: { type: String, enum: ["English", "Hindi"], required: true },
     stage: { type: String, required: true }, // stage1..stage7
     reason: { type: String, required: true, trim: true },
-    reasonType: { type: String, default: "" }, // quick pick: Fees, Moved, Timing, Health, Job/Studies, Not interested, Other
+    reasonType: { type: String, default: "" },
+    via: { type: String, default: "" }, // who asked: "Trainer Suresh (promotion review)" — empty = admin directly // quick pick: Fees, Moved, Timing, Health, Job/Studies, Not interested, Other
 
     // access before dropping (given back on rejoin)
     englishAccess: { type: Object, default: {} },

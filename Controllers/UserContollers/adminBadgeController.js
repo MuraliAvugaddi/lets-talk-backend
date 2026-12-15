@@ -26,18 +26,26 @@ const needsAccessFilter = () => ({
   role: "student",
   isDropout: { $ne: true },
   $and: STAGES.flatMap((s) => [{ [`englishAccess.${s}`]: { $ne: true } }, { [`hindiAccess.${s}`]: { $ne: true } }]),
+  // 🎓 finished the course → no stage open on purpose, not "needs access"
+  $nor: [
+    { englishCompletedAt: { $ne: null } },
+    { hindiCompletedAt: { $ne: null } },
+    { "englishDone.stage7": true },
+    { "hindiDone.stage7": true },
+  ],
 });
 
 const counts = async () => {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.data;
-  const [students, feeVerification, trainerTests, oldRequests, chats] = await Promise.all([
+  const [students, feeVerification, trainerTests, oldRequests, chats, promotions] = await Promise.all([
     User.countDocuments(needsAccessFilter()),
     User.countDocuments({ role: "student", feePaymentStatus: "pending_verification" }),
     TestDraft.countDocuments({ status: "pending" }),
     ClassRequest.countDocuments({ status: "escalated" }),
     ChatThread.countDocuments({ status: "with_manager", lastMessageAt: { $ne: null } }), // 💬 waiting for the manager
+    require("../../Models/promotionRequest").countDocuments({ status: "pending" }), // 📝 trainer promotions waiting
   ]);
-  const data = { students, feeVerification, trainerTests, requests: oldRequests + chats };
+  const data = { students, feeVerification, trainerTests, requests: oldRequests + chats, promotions };
   cache = { at: Date.now(), data };
   return data;
 };

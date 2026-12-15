@@ -143,7 +143,48 @@ const promoteOne = (user, language, wantedStage) => {
   user[f.access] = access;
   user[f.done] = done;
   user[f.batch] = batch;
+  // 🎓 Stage 7 finished → course completed: every stage's material open + completion date
+  //    (still current in another stage of this language → wait until that one is finished too)
+  if (!to && !sa.anyOn(access)) sa.completeCourse(user, language);
   return { from, to };
+};
+
+/**
+ * Promote + save + tell everyone (student app, admin screens, new trainers, push).
+ * Shared by the admin Promote screen and approved trainer promotion requests.
+ * toSection (English, online students only): put the student in this stream of the new stage.
+ * Returns { from, to } or { error }.
+ */
+const promoteUser = async (req, user, language, stage, { toSection = null } = {}) => {
+  if (user.isDropout) return { error: "Dropout — rejoin first" };
+  const classesBefore = trainerAlerts.classesOf(user);
+  const r = promoteOne(user, language, stage);
+  if (r.error) return r;
+  const clash = findBatchConflict(user);
+  if (clash) return { error: clash };
+  const sec = normSection(toSection);
+  if (r.to && language === "English" && user.mode === "online" && sec !== "None") user.onlineSection = sec;
+  await user.save();
+
+  if (req.io) {
+    req.io.to(String(user._id)).emit("permissions_updated", {
+      englishAccess: user.englishAccess,
+      hindiAccess: user.hindiAccess,
+      englishDone: user.englishDone,
+      hindiDone: user.hindiDone,
+      englishBatch: user.englishBatch,
+      hindiBatch: user.hindiBatch,
+      onlineSection: user.onlineSection,
+      englishCompletedAt: user.englishCompletedAt || null,
+      hindiCompletedAt: user.hindiCompletedAt || null,
+      promoted: { language, from: r.from, to: r.to },
+    });
+    req.io.to("admin_room").emit("student_update", { userId: String(user._id), by: "admin", user: publicUser(user) });
+  }
+  trainerAlerts.studentAdded(req, user, classesBefore, "promoted");
+  if (r.to) notify.stageUnlocked(user._id, language, [Number(r.to.replace("stage", ""))]);
+  else notify.courseFinished(user._id, language);
+  return r;
 };
 
 // POST /admin/promote
@@ -162,39 +203,9 @@ const promoteStudents = async (req, res) => {
     const skipped = [];
 
     for (const user of users) {
-      if (user.isDropout) {
-        skipped.push({ id: String(user._id), name: user.name, reason: "Dropout — rejoin first" });
-        continue;
-      }
-      const classesBefore = trainerAlerts.classesOf(user);
-      const r = promoteOne(user, language, stage);
-      if (r.error) {
-        skipped.push({ id: String(user._id), name: user.name, reason: r.error });
-        continue;
-      }
-      const clash = findBatchConflict(user);
-      if (clash) {
-        skipped.push({ id: String(user._id), name: user.name, reason: clash });
-        continue;
-      }
-      await user.save();
-      promoted.push({ id: String(user._id), name: user.name, from: r.from, to: r.to });
-
-      if (req.io) {
-        req.io.to(String(user._id)).emit("permissions_updated", {
-          englishAccess: user.englishAccess,
-          hindiAccess: user.hindiAccess,
-          englishDone: user.englishDone,
-          hindiDone: user.hindiDone,
-          englishBatch: user.englishBatch,
-          hindiBatch: user.hindiBatch,
-          promoted: { language, from: r.from, to: r.to },
-        });
-        req.io.to("admin_room").emit("student_update", { userId: String(user._id), by: "admin", user: publicUser(user) });
-      }
-      trainerAlerts.studentAdded(req, user, classesBefore, "promoted");
-      if (r.to) notify.stageUnlocked(user._id, language, [Number(r.to.replace("stage", ""))]);
-      else notify.courseFinished(user._id, language);
+      const r = await promoteUser(req, user, language, stage);
+      if (r.error) skipped.push({ id: String(user._id), name: user.name, reason: r.error });
+      else promoted.push({ id: String(user._id), name: user.name, from: r.from, to: r.to });
     }
     for (const id of ids) {
       if (!users.some((u) => String(u._id) === id)) skipped.push({ id, name: "", reason: "Student not found" });
@@ -215,4 +226,4 @@ const promoteStudents = async (req, res) => {
   }
 };
 
-module.exports = { promoteCandidates, promoteStudents, _internal: { promoteOne } };
+module.exports = { promoteCandidates, promoteStudents, promoteUser, _internal: { promoteOne } };
