@@ -22,7 +22,8 @@ const {
 } = require("../../Controllers/UserContollers/paymentSettingsController");
 const { auth, requireAuth } = require("../../middleware/authMiddleware");
 
-const ADMIN = ["manager", "admin"];
+// 💰 fee screens: admin, manager AND the accountant dashboard
+const ADMIN = ["manager", "admin", "accountant"];
 const IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif)$/i;
 
 // 5 MB, images only — a large upload can no longer crash the server.

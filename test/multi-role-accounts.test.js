@@ -114,5 +114,7 @@ test("admin panel: manager account is picked when there is no admin account", as
 test("filters: one of each kind", () => {
   assert.deepEqual(sameKindFilter("teacher"), { role: "teacher" });
   assert.deepEqual(sameKindFilter("admin"), { role: "admin" });
-  assert.deepEqual(sameKindFilter("student"), { role: { $nin: ["teacher", "manager", "admin"] } });
+  // 🗂 office accounts (accountant / quality) are on the staff side too — never counted as students
+  assert.deepEqual(sameKindFilter("student"), { role: { $nin: ["teacher", "manager", "admin", "accountant", "quality"] } });
+  assert.deepEqual(sameKindFilter("accountant"), { role: "accountant" });
 });

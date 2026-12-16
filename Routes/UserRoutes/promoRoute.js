@@ -10,7 +10,8 @@ const {
 } = require("../../Controllers/UserContollers/promoController");
 const { auth, requireAuth } = require("../../middleware/authMiddleware");
 
-const ADMIN = ["manager", "admin"];
+// ✅ admin, manager AND the quality-check dashboard
+const ADMIN = ["manager", "admin", "quality"];
 
 const IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif|gif)$/i;
 const VIDEO_EXT = /\.(mp4|mov|m4v|webm|3gp|mkv)$/i;

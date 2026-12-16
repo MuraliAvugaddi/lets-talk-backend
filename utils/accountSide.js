@@ -8,7 +8,7 @@
 //
 // The apps tell the server which one they want with  "app": "student" | "trainer" | "manager".
 // Old app versions don't send it → we still pick the right account (see pickLogin).
-const STAFF = ["teacher", "manager", "admin"];
+const STAFF = ["teacher", "manager", "admin", "accountant", "quality"]; // staff SIDE (login) — office accounts too
 
 const sideOfRole = (role) => (STAFF.includes(role) ? "staff" : "student");
 
@@ -16,7 +16,7 @@ const sideOfRole = (role) => (STAFF.includes(role) ? "staff" : "student");
 const appSide = (req) => {
   const a = String((req.body && req.body.app) || req.get?.("x-app") || "").toLowerCase().trim();
   if (a === "student") return "student";
-  if (["trainer", "teacher", "manager", "admin", "staff"].includes(a)) return "staff";
+  if (["trainer", "teacher", "manager", "admin", "staff", "accountant", "quality"].includes(a)) return "staff";
   return "";
 };
 
@@ -24,7 +24,7 @@ const appSide = (req) => {
 const appPrefers = (req) => {
   const a = String((req.body && req.body.app) || req.get?.("x-app") || "").toLowerCase().trim();
   if (a === "trainer" || a === "teacher") return ["teacher", "manager", "admin"]; // trainer app
-  if (a === "manager" || a === "admin") return ["admin", "manager", "teacher"]; // admin panel
+  if (a === "manager" || a === "admin") return ["admin", "manager", "accountant", "quality", "teacher"]; // admin panel
   return ["teacher", "manager", "admin"]; // old apps / staff
 };
 

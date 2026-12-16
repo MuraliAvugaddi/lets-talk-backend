@@ -70,6 +70,13 @@ const emptyAccessMap = () => cleanAccessMap({});
 
 const STAFF_ROLES = ["teacher", "manager", "admin"];
 const ADMIN_ROLES = ["manager", "admin"];
+// 🗂 OFFICE accounts: open ONLY their own dashboard in the admin panel — no class powers
+//    accountant = 💰 fees (verification, fee status, monthly report)
+//    quality    = ✅ quality check (posters & reels, study material, messages to students)
+const OFFICE_ROLES = ["accountant", "quality"];
+const FEE_ROLES = [...ADMIN_ROLES, "accountant"];
+const CONTENT_ROLES = [...ADMIN_ROLES, "quality"];
+const PANEL_ROLES = [...ADMIN_ROLES, ...OFFICE_ROLES]; // everyone who logs in to the admin panel
 
 module.exports = {
   STAGE_COUNT,
@@ -86,4 +93,8 @@ module.exports = {
   emptyAccessMap,
   STAFF_ROLES,
   ADMIN_ROLES,
+  OFFICE_ROLES,
+  FEE_ROLES,
+  CONTENT_ROLES,
+  PANEL_ROLES,
 };

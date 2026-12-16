@@ -121,7 +121,7 @@ const listMessages = async (req, res) => {
   try {
     const rows = await recent();
     const u = req.user;
-    const staff = u && ["admin", "manager"].includes(u.role);
+    const staff = u && ["admin", "manager", "quality"].includes(u.role); // ✅ quality check sees the full list too
     let mine = staff ? rows : rows.filter((m) => isFor(u, m));
     // + this student's own notifications (fee, promotion …)
     if (!staff && u && u.role === "student" && u._id) {

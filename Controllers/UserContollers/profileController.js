@@ -126,7 +126,7 @@ const updateStaff = async (req, res) => {
     const { id } = req.params;
     if (!isValidId(id)) return res.status(400).json({ message: "Invalid id" });
     const staff = await User.findById(id);
-    if (!staff || !["teacher", "manager"].includes(staff.role)) return res.status(404).json({ message: "Staff not found" });
+    if (!staff || !["teacher", "manager", "accountant", "quality"].includes(staff.role)) return res.status(404).json({ message: "Staff not found" });
 
     if (req.body.name !== undefined) {
       const name = cleanName(req.body.name);

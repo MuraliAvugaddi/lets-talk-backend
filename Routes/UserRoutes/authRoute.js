@@ -131,10 +131,10 @@ router.put("/user/batch-time", requireAuth("student"), updateMyBatchTime);
 //        USERS (admin)
 // ==============================
 router.get("/users", requireAuth(...ADMIN), getAllUsers);
-router.get("/admin/all-students", auth(...ADMIN), getAllUsers);
+router.get("/admin/all-students", auth(...ADMIN, "accountant"), getAllUsers); // 💰 accountant: fee lists
 router.get("/admin/student/:id", auth(...ADMIN), getStudentById); // one student (live Student Control screen)
 router.put("/update-access", requireAuth(...ADMIN), updateUserAccess);
-router.put("/admin/update-student-status", requireAuth(...ADMIN), updateStudentStatus);
+router.put("/admin/update-student-status", requireAuth(...ADMIN, "accountant"), updateStudentStatus); // 💰 accountant: fee status only
 // 🔁 online ↔ offline for 1 day / 2 days / 1 week / permanent
 router.post("/admin/change-mode", requireAuth(...ADMIN), changeMode);
 router.post("/admin/change-mode/end", requireAuth(...ADMIN), endTempMode);
@@ -167,7 +167,7 @@ router.post("/trainer/alerts/read", requireAuth(...STAFF), markAlertsRead);
 router.delete("/users/:id", requireAuth(), deleteUser); // students: self only (checked inside)
 router.get("/admin/users-by-stage", auth(...STAFF), getUsersByStage);
 router.get("/admin/teachers", auth(...ADMIN), getAllTeachersFiltered);
-router.get("/admin/badges", requireAuth(...ADMIN), require("../../Controllers/UserContollers/adminBadgeController").getBadges); // 🔴 menu counts
+router.get("/admin/badges", requireAuth(...ADMIN, "accountant", "quality"), require("../../Controllers/UserContollers/adminBadgeController").getBadges); // 🔴 menu counts
 router.put("/admin/staff/:id", requireAuth(...ADMIN), updateStaff); // ✏️ edit trainer / manager
 router.get("/admin/class-load", auth(...ADMIN), getClassLoad); // students per stage / section / timing
 

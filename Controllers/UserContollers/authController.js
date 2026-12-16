@@ -27,6 +27,7 @@ const {
   emptyAccessMap,
   STAFF_ROLES,
   ADMIN_ROLES,
+  OFFICE_ROLES,
 } = require("../../utils/normalize");
 
 const PUBLIC_FIELDS = "-password -sessionToken -fcmTokens";
@@ -171,7 +172,8 @@ const registerUser = async (req, res) => {
       return res.status(400).json({ message: "Password must be at least 6 characters." });
     }
 
-    const requestedRole = STAFF_ROLES.includes(role) ? role : "student";
+    // 🗂 accountant / quality = office dashboards in the admin panel
+    const requestedRole = STAFF_ROLES.includes(role) || OFFICE_ROLES.includes(role) ? role : "student";
 
     // 🔐 Students prove the phone number with the MSG91 OTP (otpToken from /api/otp/verify).
     // OTP_SIGNUP_REQUIRED=true on Render once the new app is in the stores
@@ -209,7 +211,7 @@ const registerUser = async (req, res) => {
       .select("_id")
       .lean();
     if (userExists) {
-      const kind = { teacher: "trainer", manager: "manager", admin: "admin" }[requestedRole];
+      const kind = { teacher: "trainer", manager: "manager", admin: "admin", accountant: "accountant", quality: "quality check" }[requestedRole];
       return res.status(400).json({
         message: side === "student"
           ? "A student account with this phone number already exists. Please log in."
@@ -278,7 +280,8 @@ const pickLogin = (matching, side, prefers = ["teacher", "manager", "admin"]) =>
   if (side === "student") return matching.find((u) => sideOfRole(u.role) === "student") || null;
   if (side === "staff") return staffFirst();
   // old app versions (no "app" field) → staff first, like before
-  return staffFirst() || matching[0];
+  // (🗂 accountant / quality accounts only open the NEW admin panel, never an old app)
+  return staffFirst() || matching.find((u) => !OFFICE_ROLES.includes(u.role)) || null;
 };
 
 // =====================================================
@@ -582,7 +585,8 @@ const getUsersByStage = async (req, res) => {
 
 const getAllTeachersFiltered = async (req, res) => {
   try {
-    const query = { role: { $in: STAFF_ROLES } };
+    // Staff Accounts list: trainers + managers + 🗂 office accounts (accountant / quality)
+    const query = { role: { $in: [...STAFF_ROLES, ...OFFICE_ROLES] } };
     const mode = normMode(req.query.mode);
     const language = normLanguage(req.query.language);
     const stage = normStage(req.query.stage);
@@ -701,7 +705,10 @@ const updateUserAccess = async (req, res) => {
 
 const updateStudentStatus = async (req, res) => {
   try {
-    const { userId, feeStatus, onlineSection, mode, batchTime } = req.body;
+    const { userId, feeStatus } = req.body;
+    // 💰 accountant: only the fee status — never stream, mode, timings
+    const feeOnly = req.user && req.user.role === "accountant";
+    const { onlineSection, mode, batchTime } = feeOnly ? {} : req.body;
     if (!isValidId(userId)) return res.status(400).json({ message: "Valid userId required" });
 
     const user = await User.findById(userId);
@@ -734,7 +741,7 @@ const updateStudentStatus = async (req, res) => {
       user.batchTime = batch || "";
     }
 
-    const clash = applyStageBatches(user, req.body);
+    const clash = feeOnly ? null : applyStageBatches(user, req.body);
     if (clash) return res.status(409).json({ message: clash });
 
     await user.save();

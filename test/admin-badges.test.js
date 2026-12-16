@@ -42,7 +42,7 @@ test("badges: needs access, fee screenshots, trainer tests, requests with manage
   assert.equal(r.body.feedback, 0);
 });
 
-test("badges route needs an admin / manager login", () => {
+test("badges route needs an admin / manager / office login", () => {
   const src = require("fs").readFileSync(require("path").join(__dirname, "../Routes/UserRoutes/authRoute.js"), "utf8");
-  assert.match(src, /"\/admin\/badges", requireAuth\(\.\.\.ADMIN\)/);
+  assert.match(src, /"\/admin\/badges", requireAuth\(\.\.\.ADMIN, "accountant", "quality"\)/);
 });

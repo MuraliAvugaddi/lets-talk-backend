@@ -10,7 +10,8 @@ const {
 } = require("../../Controllers/UserContollers/materialController");
 const { auth, requireAuth } = require("../../middleware/authMiddleware");
 
-const ADMIN = ["manager", "admin"];
+// ✅ admin, manager AND the quality-check dashboard
+const ADMIN = ["manager", "admin", "quality"];
 
 // 📚 one PDF (max 40 MB, compressed after upload)
 const upload = multer({

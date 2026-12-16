@@ -3,7 +3,8 @@ const router = express.Router();
 const { listMessages, sendMessage, deleteMessage } = require("../../Controllers/UserContollers/stageMessageController");
 const { requireAuth } = require("../../middleware/authMiddleware");
 
-const ADMIN = ["manager", "admin"];
+// ✅ admin, manager AND the quality-check dashboard
+const ADMIN = ["manager", "admin", "quality"];
 
 // students (their own messages) + admin (all)
 router.get("/", requireAuth(), listMessages);

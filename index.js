@@ -14,7 +14,7 @@ const cron = require("node-cron");
 dotenv.config();
 
 const { getJwtSecret, resolveUser } = require("./middleware/authMiddleware");
-const { STAFF_ROLES } = require("./utils/normalize");
+const { STAFF_ROLES, OFFICE_ROLES } = require("./utils/normalize");
 
 // =====================================================
 // ENVIRONMENT CHECK — fail fast instead of running half-configured
@@ -85,6 +85,9 @@ app.use(cors({ origin: corsOrigin }));
 // gzip: the admin's 2,500-student list is ~10x smaller (3 MB → ~300 KB). Apps unzip it automatically.
 app.use(compression({ threshold: 1024 }));
 app.use(express.json({ limit: "1mb" }));
+// 📊 count every API call (which screen keeps the server busy?) → log line every 5 min: "📊 [stats …]"
+const reqStats = require("./utils/reqStats");
+app.use(reqStats.middleware);
 
 require("./utils/realtime").set(io); // background notifications can update open apps too
 app.use((req, res, next) => {
@@ -95,6 +98,7 @@ app.use((req, res, next) => {
 // =====================================================
 // ROUTES
 // =====================================================
+app.get("/api/admin/server-stats", require("./middleware/authMiddleware").requireAuth("admin", "manager"), reqStats.endpoint);
 app.use("/api", userRoutes);
 app.use("/api/test", testRoutes);
 app.use("/api/live", liveRoutes);
@@ -166,7 +170,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("join_admin_room", () => {
-    if (user && !STAFF_ROLES.includes(user.role)) return;
+    if (user && !STAFF_ROLES.includes(user.role) && !OFFICE_ROLES.includes(user.role)) return; // 🗂 office dashboards get live updates too
     if (!user && enforce) return;
     socket.join("admin_room");
   });
@@ -324,6 +328,7 @@ const startServer = async () => {
     // backlog 4096: room for 2,000 phones connecting in the same second (default is only 511)
     server.listen({ port: Number(PORT), host: "0.0.0.0", backlog: 4096 }, () => {
       console.log(`🚀 Let's Speak backend on port ${PORT} (timezone ${process.env.TZ})`);
+      if (process.env.NODE_ENV !== "test") reqStats.start(); // 📊 stats line every 5 min
     });
   } catch (error) {
     console.error("❌ Server startup failed:", error.message);
@@ -359,6 +364,7 @@ process.on("uncaughtException", (error) => {
 if (require.main === module) startServer();
 
 const stopCrons = () => {
+  reqStats.stop();
   autoAbsentCron.stop();
   monthlyFeeCron.stop();
   monthlyFeeCatchUp.stop();
