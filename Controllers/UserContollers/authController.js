@@ -173,7 +173,8 @@ const registerUser = async (req, res) => {
     }
 
     // 🗂 accountant / quality = office dashboards in the admin panel
-    const requestedRole = STAFF_ROLES.includes(role) || OFFICE_ROLES.includes(role) ? role : "student";
+    const requestedRole =
+      STAFF_ROLES.includes(role) || OFFICE_ROLES.includes(role) || role === "mentor" ? role : "student"; // 🧑‍🏫 mentor = like manager
 
     // 🔐 Students prove the phone number with the MSG91 OTP (otpToken from /api/otp/verify).
     // OTP_SIGNUP_REQUIRED=true on Render once the new app is in the stores
@@ -196,7 +197,7 @@ const registerUser = async (req, res) => {
     if (requestedRole !== "student") {
       const token = readBearer(req);
       const { user: creator } = token ? await resolveUser(token) : {};
-      if (!creator || !ADMIN_ROLES.includes(creator.role)) {
+      if (!creator || !(ADMIN_ROLES.includes(creator.role) || creator.role === "mentor")) { // 🧑‍🏫 mentor = like manager
         return res.status(403).json({ message: "Only an admin or manager can create staff accounts." });
       }
       if (requestedRole === "admin" && creator.role !== "admin") {
@@ -211,7 +212,7 @@ const registerUser = async (req, res) => {
       .select("_id")
       .lean();
     if (userExists) {
-      const kind = { teacher: "trainer", manager: "manager", admin: "admin", accountant: "accountant", quality: "quality check" }[requestedRole];
+      const kind = { teacher: "trainer", manager: "manager", mentor: "mentor", admin: "admin", accountant: "accountant", quality: "quality check" }[requestedRole];
       return res.status(400).json({
         message: side === "student"
           ? "A student account with this phone number already exists. Please log in."
@@ -281,7 +282,7 @@ const pickLogin = (matching, side, prefers = ["teacher", "manager", "admin"]) =>
   if (side === "staff") return staffFirst();
   // old app versions (no "app" field) → staff first, like before
   // (🗂 accountant / quality accounts only open the NEW admin panel, never an old app)
-  return staffFirst() || matching.find((u) => !OFFICE_ROLES.includes(u.role)) || null;
+  return staffFirst() || matching.find((u) => !OFFICE_ROLES.includes(u.role) && u.role !== "mentor") || null;
 };
 
 // =====================================================
@@ -547,6 +548,31 @@ const getAllUsers = async (req, res) => {
       query.$or = [{ name: { $regex: s, $options: "i" } }, { phone: { $regex: s } }];
     }
 
+    // 📚 Material Access filters (optional): ?language=English&stage=stage3&material=live|material|locked
+    //   live     = stage 3 is their live class
+    //   material = stage 3 material only (finished / opened by the admin)
+    //   locked   = has this language, but stage 3 is closed
+    //   (no material) = live OR material in that stage
+    const fLang = normLanguage(req.query.language);
+    const fStage = normStage(req.query.stage);
+    if (fLang && fStage) {
+      const a = fLang === "Hindi" ? "hindiAccess" : "englishAccess";
+      const d = fLang === "Hindi" ? "hindiDone" : "englishDone";
+      const kind = String(req.query.material || "").toLowerCase();
+      const and = [];
+      if (kind === "live") and.push({ [`${a}.${fStage}`]: true });
+      else if (kind === "material") and.push({ [`${d}.${fStage}`]: true }, { [`${a}.${fStage}`]: { $ne: true } });
+      else if (kind === "locked") {
+        and.push({ [`${a}.${fStage}`]: { $ne: true } }, { [`${d}.${fStage}`]: { $ne: true } });
+        and.push({ $or: STAGE_KEYS.flatMap((st) => [{ [`${a}.${st}`]: true }, { [`${d}.${st}`]: true }]) });
+      } else and.push({ $or: [{ [`${a}.${fStage}`]: true }, { [`${d}.${fStage}`]: true }] });
+      query.$and = [...(query.$and || []), ...and];
+    } else if (fLang) {
+      const a = fLang === "Hindi" ? "hindiAccess" : "englishAccess";
+      const d = fLang === "Hindi" ? "hindiDone" : "englishDone";
+      query.$and = [...(query.$and || []), { $or: STAGE_KEYS.flatMap((st) => [{ [`${a}.${st}`]: true }, { [`${d}.${st}`]: true }]) }];
+    }
+
     const limit = Math.min(Number(req.query.limit) || 0, 500);
     const page = Math.max(Number(req.query.page) || 1, 1);
 
@@ -586,7 +612,7 @@ const getUsersByStage = async (req, res) => {
 const getAllTeachersFiltered = async (req, res) => {
   try {
     // Staff Accounts list: trainers + managers + 🗂 office accounts (accountant / quality)
-    const query = { role: { $in: [...STAFF_ROLES, ...OFFICE_ROLES] } };
+    const query = { role: { $in: [...STAFF_ROLES, "mentor", ...OFFICE_ROLES] } };
     const mode = normMode(req.query.mode);
     const language = normLanguage(req.query.language);
     const stage = normStage(req.query.stage);
@@ -784,6 +810,11 @@ const getBatches = (req, res) => {
   res.status(200).json({ batches: BATCHES.map(({ id, number, label, period }) => ({ id, number, label, period })) });
 };
 
+// 🔒 Students can't change a class timing themselves (the office does it in Student Control).
+//    They can still pick one that is EMPTY. STUDENT_TIMING_CHANGE=on in api.env allows changes again.
+const studentsMayChangeTiming = () => String(process.env.STUDENT_TIMING_CHANGE || "").toLowerCase() === "on";
+const TIMING_LOCKED = "Your class timing is set by the office. To change it, please message your trainer.";
+
 // PUT /api/user/batch-time
 //   { batchTime }                              → default timing (signup choice)
 //   { batchTime, language: "English", stage }  → timing for one enabled stage
@@ -807,9 +838,16 @@ const updateMyBatchTime = async (req, res) => {
       }
       const field = batchFieldFor(language);
       const map = { ...emptyBatchMap(), ...(user[field] ? JSON.parse(JSON.stringify(user[field])) : {}) };
+      // 🔒 the office sets class timings — a student may only fill an EMPTY one
+      if (!studentsMayChangeTiming() && map[stage] && normBatch(map[stage]) !== batch) {
+        return res.status(403).json({ message: TIMING_LOCKED, code: "TIMING_LOCKED" });
+      }
       map[stage] = batch;
       user[field] = map;
     } else {
+      if (!studentsMayChangeTiming() && user.batchTime && normBatch(user.batchTime) !== batch) {
+        return res.status(403).json({ message: TIMING_LOCKED, code: "TIMING_LOCKED" });
+      }
       user.batchTime = batch;
     }
 

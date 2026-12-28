@@ -7,6 +7,7 @@ const { ensureUser, addMember } = require("../../utils/streamBatch");
 const { dateKey } = require("../../utils/time");
 const { effectiveSection } = require("./sectionMergeController");
 const { effectiveHindiStage, stageName } = require("./hindiStageMergeController");
+const { effectiveEnglishStage } = require("./englishStageMergeController"); // 🔀 English stage merge
 const lk = require("../../utils/livekit");
 const club = require("../../utils/club");
 
@@ -200,20 +201,17 @@ const prepareCall = async (req, res) => {
     // 🗣 CLUB: one room per language + stage for every section / timing
     if (type === "club") return prepareClub(req, res, user, { language, stage, modes, isAdmin, rtc });
 
-    // While the principal class is on, normal classes are paused
-    if (modes.assembly && type === "class") {
-      if (STAFF_ROLES.includes(user.role) && !isAdmin) {
-        return res.status(409).json({
-          error: `${modes.assembly.title || "Special class"} today at ${modes.assembly.startTime}. Normal classes are paused — join it from the special class card.`,
-          assembly: true,
-        });
-      }
-      return res.status(200).json({
-        callId: buildCallId({ language, stage, section: req.body.section, type }),
-        started: false,
-        assemblyActive: true,
-        message: `Today everyone joins ${modes.assembly.title || "the special class"} at ${modes.assembly.startTime}.`,
-      });
+    // 🎙 SPECIAL CLASS ON → every student's normal "Join" (any language, stage, stream)
+    //    and every trainer's "Start class" goes to Sir's class. Trainers join as listeners.
+    //    One join = attendance for every stage the student has (join-online-class).
+    if (modes.assembly && type === "class" && !isAdmin) {
+      const extra = {
+        assembly: true,
+        title: modes.assembly.title,
+        startTime: modes.assembly.startTime,
+        message: `Today everyone is in ${modes.assembly.title || "the special class"}.`,
+      };
+      return joinAsMember(res, user, buildAssemblyCallId(modes.assembly), extra, rtc);
     }
 
     // 🌧 RAIN DAY — offline trainer + offline students meet online (one class per stage)
@@ -226,44 +224,105 @@ const prepareCall = async (req, res) => {
       });
     }
 
+    // 🔀 ENGLISH STAGE MERGE: Stage 2 merged into Stage 1 (online / offline) →
+    // Stage 2 students join Stage 1's class (online: their own stream; offline: rain-day room).
+    // Decided HERE, so the app already on phones goes to the right class.
+    let englishStage = stage;
+    let englishStageMerge = null;
+    // 👥 a trainer whose class is merged may JOIN the host class and teach together
+    //    (new trainer app sends joinMerged: true from the "merged" card)
+    const joinMerged = user.role === "teacher" && (req.body.joinMerged === true || req.body.joinMerged === "true");
+    let coTrainer = ""; // "Stage 1" / "Stream E2" = the class this trainer joins
+    let onlineHostSection = ""; // offline stage → online stream (A … E)
+    if (language === "English" && type === "class") {
+      const staff = STAFF_ROLES.includes(user.role);
+      const eff = await effectiveEnglishStage(stage, rain || user.mode === "offline" ? "offline" : "online");
+      if (staff && eff.mergedInto && user.role === "teacher") {
+        if (joinMerged) {
+          englishStage = eff.stage;
+          coTrainer = eff.label || stageName(eff.mergedInto);
+          if (eff.hostSection) onlineHostSection = eff.hostSection;
+        } else {
+          const into = eff.label || stageName(eff.mergedInto);
+          return res.status(409).json({
+            error: `English ${stageName(stage)} is merged into ${into} right now — your students are in ${into}'s class. Join that class to teach together, or tap "I'm back — unmerge" to teach your own class.`,
+            merged: true,
+            canJoinMerged: true,
+            mergedInto: into,
+            mergeId: eff.mergeId,
+          });
+        }
+      }
+      if (!staff && eff.mergedInto) {
+        englishStage = eff.stage;
+        englishStageMerge = eff.mergedInto;
+        // 🌐 offline stage merged into an ONLINE stream → that stream's online room
+        if (eff.hostSection) onlineHostSection = eff.hostSection;
+      }
+    }
+
     // 🔀 SECTION MERGE (English online classes): Section B merged into A →
     // B students join A's call. Decided HERE from the database, so a student
     // can never land in the wrong class (old app, cached section …).
+    // (after a stage merge the stream merge of the HOST stage counts)
     let section = req.body.section;
     let merge = {};
     if (!rain && language === "English" && type === "class") {
       const staff = STAFF_ROLES.includes(user.role);
       const own = staff ? section : (["A", "B", "C", "D", "E"].includes(String(user.onlineSection || "").toUpperCase()) ? user.onlineSection : section);
-      const eff = await effectiveSection(stage, own);
+      const eff = await effectiveSection(englishStage, own);
       if (staff && eff.mergedInto && user.role === "teacher") {
         // Section B's trainer while B is merged into A
-        return res.status(409).json({
-          error: `${streamName(own)} is merged into ${streamName(eff.mergedInto)} right now — your students are in ${streamName(eff.mergedInto)}'s class. Tap "I'm back — unmerge" to teach your own class.`,
-          merged: true,
-          mergedInto: eff.mergedInto,
-          mergeId: eff.mergeId,
-        });
+        if (joinMerged) {
+          section = eff.section;
+          coTrainer = coTrainer ? `${coTrainer} • ${streamName(eff.mergedInto)}` : streamName(eff.mergedInto);
+        } else {
+          return res.status(409).json({
+            error: `${streamName(own)} is merged into ${streamName(eff.mergedInto)} right now — your students are in ${streamName(eff.mergedInto)}'s class. Join that class to teach together, or tap "I'm back — unmerge" to teach your own class.`,
+            merged: true,
+            canJoinMerged: true,
+            mergedInto: eff.mergedInto,
+            mergeId: eff.mergeId,
+          });
+        }
       }
       if (!staff) {
         section = eff.section;
         merge = { ownSection: String(own || "").toUpperCase(), section: eff.section, mergedInto: eff.mergedInto };
       }
     }
+    if (englishStageMerge) {
+      // the app shows "Stage 1" (it reads mergedInto) — attendance stays in the student's own stage
+      merge = {
+        ...merge,
+        ownStage: stage,
+        stage: englishStage,
+        mergedInto: stageName(englishStageMerge),
+        ...(onlineHostSection ? { ownSection: "", section: onlineHostSection } : {}),
+      };
+    }
 
     // 🔀 HINDI STAGE MERGE (Hindi has no sections): Stage 2 merged into Stage 1 →
     // Stage 2 students join Stage 1's call. Decided HERE, like the section merge.
-    let callStage = stage;
+    let callStage = englishStage; // English: host stage when merged (else own stage)
     if (!rain && language === "Hindi" && type === "class") {
       const staff = STAFF_ROLES.includes(user.role);
       const eff = await effectiveHindiStage(stage);
       if (staff && eff.mergedInto && user.role === "teacher") {
         // Stage 2's Hindi trainer while Stage 2 is merged into Stage 1
-        return res.status(409).json({
-          error: `Hindi ${stageName(stage)} is merged into ${stageName(eff.mergedInto)} right now — your students are in ${stageName(eff.mergedInto)}'s class. Tap "I'm back — unmerge" to teach your own class.`,
-          merged: true,
-          mergedInto: stageName(eff.mergedInto),
-          mergeId: eff.mergeId,
-        });
+        // 🪜 Hindi LEVEL (Stage 2 is part of Level 1): she simply teaches the level class
+        if (joinMerged || eff.level) {
+          callStage = eff.stage;
+          coTrainer = stageName(eff.mergedInto);
+        } else {
+          return res.status(409).json({
+            error: `Hindi ${stageName(stage)} is merged into ${stageName(eff.mergedInto)} right now — your students are in ${stageName(eff.mergedInto)}'s class. Join that class to teach together, or tap "I'm back — unmerge" to teach your own class.`,
+            merged: true,
+            canJoinMerged: true,
+            mergedInto: stageName(eff.mergedInto),
+            mergeId: eff.mergeId,
+          });
+        }
       }
       if (!staff && eff.mergedInto) {
         callStage = eff.stage;
@@ -271,15 +330,35 @@ const prepareCall = async (req, res) => {
       }
     }
 
-    const callId = rain
-      ? buildOfflineCallId({ language, stage })
-      : buildCallId({ language, stage: callStage, section, type });
+    // 🌐 offline stage merged into an online stream: that stream's room (+ its own stream merge)
+    if (onlineHostSection) {
+      const eff = await effectiveSection(callStage, onlineHostSection);
+      section = eff.section;
+    }
+    const callId = onlineHostSection
+      ? buildCallId({ language, stage: callStage, section, type })
+      : rain
+        ? buildOfflineCallId({ language, stage: callStage })
+        : buildCallId({ language, stage: callStage, section, type });
 
     // 🔎 which class each person goes to (trainer and students must show the SAME id)
     console.log(
       `🎧 ${STAFF_ROLES.includes(user.role) ? "TRAINER" : "student"} ${user.name || user._id} • ${language} ${stage}` +
         `${callStage !== stage ? ` (merged → ${callStage})` : ""} → ${callId}`
     );
+
+    // 👥 merged trainer joins the host class (speaks + helps). The host trainer opens it;
+    //    this trainer never resets / ends it.
+    if (coTrainer) {
+      let live = false;
+      try {
+        live = rtc === "livekit" ? await lk.isRoomLive(callId) : true;
+      } catch (_) {}
+      if (!live) {
+        return res.status(409).json({ error: `${coTrainer}'s class has not started yet. Tap Join again when its trainer starts.`, merged: true });
+      }
+      return res.status(200).json({ callId, started: true, rtc, coTrainer: true, mergedInto: coTrainer });
+    }
 
     if (STAFF_ROLES.includes(user.role)) {
       const ok = await hostCall(res, user, callId, { rain }, rtc);
@@ -353,6 +432,17 @@ const prepareClub = async (req, res, user, { language, stage, modes, isAdmin, rt
 const hostCall = async (res, user, callId, extra = {}, rtc = "stream") => {
   if (rtc === "livekit") {
     try {
+      // 👥 CO-HOST: the room is already live (Sir started, the manager joins — or a
+      //    trainer re-joins after a drop) → join it as it is, do NOT reset the classroom
+      //    (mic rules / practice stay). Only the first host opens a fresh room.
+      let live = false;
+      try {
+        live = await lk.isRoomLive(callId);
+      } catch (_) {}
+      if (live) {
+        res.status(200).json({ callId, started: true, rtc: "livekit", coHost: true, ...extra });
+        return true;
+      }
       await lk.openRoom(callId); // fresh classroom: mics open, no practice
       res.status(200).json({ callId, started: true, rtc: "livekit", ...extra });
       return true;

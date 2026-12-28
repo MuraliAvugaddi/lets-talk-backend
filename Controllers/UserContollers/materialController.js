@@ -139,6 +139,10 @@ const uploadMaterial = async (req, res) => {
 
     if (old && old.publicId && old.publicId !== up.publicId) deleteFromCloudinary(old.publicId, "raw");
     changed(req, { action: old ? "updated" : "added", language, stage, month, day });
+    // 📚 tell that stage's students (shows on their Messages page + phone notification)
+    if (String(req.body.notify ?? "true") !== "false") {
+      require("../../utils/notify").materialAdded(language, stage, { month, day, title: req.body.title || "", updated: !!old });
+    }
 
     const saved = file.buffer.length - up.bytes;
     res.status(200).json({

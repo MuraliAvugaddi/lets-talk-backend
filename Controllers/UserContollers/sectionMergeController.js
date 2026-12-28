@@ -187,7 +187,13 @@ const cancelMerge = async (req, res) => {
   try {
     if (!isValidId(req.params.id)) return res.status(400).json({ message: "Invalid id" });
     const merge = await SectionMerge.findById(req.params.id).lean();
-    if (!merge) return res.status(200).json({ success: true, message: "Already unmerged" });
+    if (!merge) {
+      // 🔀 the English trainer app's "I'm back" also sends ENGLISH STAGE merges here
+      const StageMerge = require("../../Models/stageMerge");
+      const stageRow = await StageMerge.findOne({ _id: req.params.id, language: "English" }).lean();
+      if (stageRow) return require("./englishStageMergeController").cancelEnglishMerge(req, res);
+      return res.status(200).json({ success: true, message: "Already unmerged" });
+    }
 
     const u = req.user;
     if (!isAdminUser(u)) {

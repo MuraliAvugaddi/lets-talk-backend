@@ -16,6 +16,7 @@ const { dateKey } = require("../../utils/time");
 const { STAFF_ROLES, normSection } = require("../../utils/normalize");
 const { effectiveSection } = require("./sectionMergeController");
 const { guestStagesOf } = require("./hindiStageMergeController");
+const { englishGuestStagesOf } = require("./englishStageMergeController");
 
 const isStaff = (u) => !!u && STAFF_ROLES.includes(u.role);
 const isAdminRole = (u) => !!u && ["admin", "manager"].includes(u.role);
@@ -23,6 +24,7 @@ const isAssembly = (room) => String(room || "").startsWith("assembly_");
 /** 🎙 special class: only Sir (admin / manager) runs it. Trainers there are listeners. */
 const mayRun = (u, room) => (isAssembly(room) ? isAdminRole(u) : isStaff(u));
 const { liveBlockReason } = require("../../utils/stageAccess");
+const { normStage } = require("../../utils/normalize");
 // english_stage2_secA_… / hindi_stage1_… / offline_english_stage3_… → language + stage of the room
 const roomStage = (room) => {
   const m = room.match(/^(?:offline_)?(english|hindi)_(stage\d)_/);
@@ -48,9 +50,15 @@ const mayJoin = async (user, room) => {
   if (rs && liveBlockReason(user, rs.language, rs.stage)) {
     // 🔀 Hindi stage merge: a Stage 1 student may join Stage 3's class when
     // Stage 1 is merged into Stage 3 today (checked with their OWN stage)
-    if (rs.language !== "Hindi" || room.startsWith("offline_")) return false;
-    const guests = await guestStagesOf(rs.stage);
-    if (!guests.some((g) => !liveBlockReason(user, "Hindi", g))) return false;
+    // 🔀 English stage merge (online, or offline rain-day room): same idea
+    if (rs.language === "English") {
+      const guests = await englishGuestStagesOf(rs.stage, room.startsWith("offline_") ? "offline" : "online");
+      if (!guests.some((g) => !liveBlockReason(user, "English", g))) return false;
+    } else {
+      if (room.startsWith("offline_")) return false;
+      const guests = await guestStagesOf(rs.stage);
+      if (!guests.some((g) => !liveBlockReason(user, "Hindi", g))) return false;
+    }
   }
   if (room.startsWith("offline_")) {
     // only the stages the admin moved online today
@@ -92,12 +100,16 @@ const roomToken = async (req, res) => {
     //  stayed in it — the class never ended on the trainer side)
     if (!mayRun(req.user, room) && !(await lk.isRoomLive(room))) {
       return res.status(409).json({
-        error: isAssembly(room) ? "The special class has ended" : "The class has not started yet",
+        error: isAssembly(room)
+          ? "Sir's special class is not live right now. If it has not started yet, tap Join again when it starts."
+          : "The class has not started yet",
         started: false,
         ended: isAssembly(room),
       });
     }
-    const token = await lk.joinToken({ userId: req.user._id, name: req.user.name, room, staff: isStaff(req.user) });
+    // 🎙 in Sir's class only Sir (admin / manager) has host powers — trainers are listeners
+    const staff = isStaff(req.user) && (!isAssembly(room) || isAdminRole(req.user));
+    const token = await lk.joinToken({ userId: req.user._id, name: req.user.name, room, staff });
     res.status(200).json({ token, url: process.env.LIVEKIT_URL, room });
   } catch (e) {
     fail(res, e, "Could not join the class");
@@ -159,9 +171,28 @@ const mute = async (req, res) => {
   }
 };
 
+/**
+ * 👥 Is this the trainer's OWN class? A trainer who joined a merged class (or a manager
+ * who joined Sir's class as co-host is fine) must not close it for everyone —
+ * their "End class" just leaves.
+ */
+const ownsRoom = (u, room) => {
+  if (!u || u.role !== "teacher") return true; // admin / manager: always
+  const rs = roomStage(room);
+  if (!rs) return true; // club rooms etc.: as before
+  if (normStage(u.teacherStage) !== rs.stage) return false;
+  const m = room.match(/^(?:offline_)?english_stage\d_sec([a-e])_/);
+  if (!m) return true; // Hindi / offline: stage is enough
+  return String(u.teacherSection || "").toLowerCase() === m[1];
+};
+
 const end = async (req, res) => {
   const room = roomArg(req, res);
   if (!room) return;
+  if (!ownsRoom(req.user, room)) {
+    // the host trainer's class keeps running — this trainer just left
+    return res.status(200).json({ success: true, left: true, message: "You left. The class continues with its own trainer." });
+  }
   try {
     await lk.closeRoom(room); // everyone is disconnected → apps show "The trainer ended the class"
     if (req.io) req.io.to("admin_room").emit("live_rooms_changed", { room, live: false, at: Date.now() });

@@ -66,6 +66,10 @@ const resolveUser = async (token) => {
   }
 };
 
+// 🧑‍🏫 a MENTOR works exactly like a manager → every "manager" check on the server lets her in.
+//    (req.user.realRole = "mentor" if a screen ever needs to know)
+const asWorkingRole = (user) => (user && user.role === "mentor" ? { ...user, role: "manager", realRole: "mentor" } : user);
+
 const roleAllowed = (user, roles) => roles.length === 0 || roles.includes(user.role);
 
 let lastCompatWarning = 0;
@@ -82,8 +86,9 @@ const requireAuth = (...roles) => async (req, res, next) => {
   const token = readBearer(req);
   if (!token) return res.status(401).json({ message: "Not authorized, no token" });
 
-  const { user, error, status } = await resolveUser(token);
+  const { user: raw, error, status } = await resolveUser(token);
   if (error) return res.status(status).json(error);
+  const user = asWorkingRole(raw);
   if (!roleAllowed(user, roles)) return res.status(403).json({ message: "Forbidden" });
 
   req.user = user;
@@ -102,8 +107,9 @@ const auth = (...roles) => async (req, res, next) => {
     return next();
   }
 
-  const { user, error, status } = await resolveUser(token);
+  const { user: raw, error, status } = await resolveUser(token);
   if (error) return res.status(status).json(error);
+  const user = asWorkingRole(raw);
   if (!roleAllowed(user, roles)) return res.status(403).json({ message: "Forbidden" });
 
   req.user = user;

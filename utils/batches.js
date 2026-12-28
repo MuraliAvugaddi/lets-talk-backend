@@ -129,7 +129,27 @@ const batchAt = (minutes) =>
   BATCHES.find((b) => minutes >= b.start - EARLY_JOIN_MIN && minutes < b.start) ||
   null;
 
+// 🕐 WHICH CLASS IS THIS JOIN FOR? (decides on time / late)
+//   1. own class, on time (from 30 min before start until start + grace) → own, Present
+//   2. another class that is just starting (30 min before … start + grace) → that class, Present
+//      e.g. own 05:30 class, joins at 06:55 → the 07:00 class, on time (was "85 min late")
+//   3. still inside the own class window → own class (Late)
+//   4. any class running now → that class ("other timing")
+//   returns { label, other } — label null when no class is near
+const pickArrivalBatch = (own, minutes, graceMin) => {
+  const o = own ? findBatch(own) : null;
+  if (o && minutes >= o.start - EARLY_JOIN_MIN && minutes <= o.start + graceMin) return { label: o.label, other: false };
+  const starting = BATCHES.find(
+    (b) => (!o || b.start !== o.start) && minutes >= b.start - EARLY_JOIN_MIN && minutes <= b.start + graceMin
+  );
+  if (starting) return { label: starting.label, other: !!o };
+  if (o && inBatchWindow(own, minutes)) return { label: o.label, other: false };
+  const running = batchAt(minutes);
+  return { label: running ? running.label : null, other: !!o };
+};
+
 module.exports = {
+  pickArrivalBatch,
   inBatchWindow,
   batchAt,
   BATCHES,

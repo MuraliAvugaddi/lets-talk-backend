@@ -26,21 +26,47 @@ const formatTime = (minutes) => {
   return `${String(h12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${ampm}`;
 };
 
-const getModes = async ({ fresh = false } = {}) => {
-  if (!fresh && cache && Date.now() - cacheAt < TTL_MS) return cache;
+let rawCache = null;
+
+/**
+ * 🌐 English OFFLINE stage merged into an ONLINE stream (admin: Stream Merge → Merge stages)
+ * works like "offline classes online" for those stages: offline students see "Join online
+ * class", attendance is taken online, the server sends them to the online stream's room.
+ * → added to rain.stages here (the real rain switch is untouched; admins see the real one).
+ */
+const withOnlineMerges = async (rain) => {
+  let rows = [];
+  try {
+    rows = await require("../Models/stageMerge")
+      .find({ language: "English", isActive: true, mode: "offline", hostMode: "online" })
+      .lean();
+  } catch (_) {
+    return rain;
+  }
+  const stages = [...new Set(rows.map((r) => r.guestStage).filter(Boolean))];
+  if (!stages.length) return rain;
+  if (rain && (!Array.isArray(rain.stages) || !rain.stages.length)) return rain; // already every stage
+  if (rain) return { ...rain, stages: ALL_STAGES.filter((st) => rain.stages.includes(st) || stages.includes(st)) };
+  return { kind: "rain", active: true, note: "Your class is merged with an online class today", stages, fromMerge: true };
+};
+
+const getModes = async ({ fresh = false, raw = false } = {}) => {
+  if (!fresh && cache && Date.now() - cacheAt < TTL_MS) return raw ? rawCache || cache : cache;
   const docs = await ClassMode.find({ active: true }).lean();
-  cache = {
+  rawCache = {
     rain: docs.find((d) => d.kind === "rain") || null,
     assembly: docs.find((d) => d.kind === "assembly") || null,
   };
+  cache = { ...rawCache, rain: await withOnlineMerges(rawCache.rain) };
   cacheAt = Date.now();
-  return cache;
+  return raw ? rawCache : cache;
 };
 
 // 🧩 multi-core: every worker forgets the old class mode at once
 const bus = require("./clusterBus");
 bus.on("classMode.invalidate", () => {
   cache = null;
+  rawCache = null;
   cacheAt = 0;
 });
 const invalidate = () => bus.publish("classMode.invalidate");
@@ -73,6 +99,7 @@ const assemblyArrival = (assembly, minutesNow) =>
 // tests: put a known state in the cache (no database)
 const _prime = (modes) => {
   cache = { rain: null, assembly: null, ...modes };
+  rawCache = cache;
   cacheAt = Date.now() + 3600000;
 };
 

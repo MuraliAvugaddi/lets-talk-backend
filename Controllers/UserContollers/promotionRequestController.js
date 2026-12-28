@@ -28,7 +28,7 @@ const mongoose = require("mongoose");
 const User = require("../../Models/users");
 const Attendance = require("../../Models/attendance");
 const PromotionRequest = require("../../Models/promotionRequest");
-const { normLanguage, normStage, normSection, isValidId, isAll, stageVariants } = require("../../utils/normalize");
+const { normLanguage, normStage, normSection, isValidId, isAll, stageVariants, homeModeQuery } = require("../../utils/normalize");
 const { stageBatch } = require("../../utils/batches");
 const sa = require("../../utils/stageAccess");
 const { guestStagesOf } = require("./hindiStageMergeController");
@@ -55,8 +55,13 @@ const trainerClass = async (trainer) => {
     return { error: "Promotions are sent by the class trainer, not the club trainer", code: 403 };
   }
   const language = normLanguage(trainer.language) || "English";
-  const stage = normStage(trainer.teacherStage);
+  let stage = normStage(trainer.teacherStage);
   if (!stage) return { error: "Your class stage is not set. Ask the admin.", code: 400 };
+  // 🪜 Hindi level trainer (profile says Stage 2 / 4 / 6 / 7) → her class is the level class
+  if (normLanguage(trainer.language) === "Hindi") {
+    const { levelHost, levelsOn } = require("./hindiStageMergeController");
+    if (levelsOn()) stage = levelHost(stage);
+  }
   const f = sa.fields(language);
   const isHindi = language === "Hindi";
   const section = isHindi ? "None" : normSection(trainer.teacherSection);
@@ -69,11 +74,12 @@ const trainerClass = async (trainer) => {
     q.$or = stages.map((st) => ({ [`${f.access}.${st}`]: true }));
   } else {
     q[`${f.access}.${stage}`] = true;
+    // 🔁 converted students stay with their HOME trainer (offline student online for 2 days → offline trainer)
     if (section !== "None") {
       q.onlineSection = section;
-      q.mode = "online";
+      q.$and = [...(q.$and || []), homeModeQuery("online")];
     } else if (trainer.mode === "offline" || trainer.mode === "online") {
-      q.mode = trainer.mode;
+      q.$and = [...(q.$and || []), homeModeQuery(trainer.mode)];
     }
   }
   return { language, stage, section, stages, query: q, f };

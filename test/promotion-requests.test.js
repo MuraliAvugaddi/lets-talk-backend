@@ -64,7 +64,8 @@ test("trainer class: English Stream E2 trainer sees only Stage 1 · B · online;
   const en = await ctrl._internal.trainerClass({ role: "teacher", language: "English", teacherStage: "stage1", teacherSection: "B", mode: "online" });
   assert.equal(en.query["englishAccess.stage1"], true);
   assert.equal(en.query.onlineSection, "B");
-  assert.equal(en.query.mode, "online");
+  // 27 Dec: home mode (a converted offline student stays with the offline trainer)
+  assert.deepEqual(en.query.$and, [require("../utils/normalize").homeModeQuery("online")]);
 
   StageMerge.find = () => ({ lean: async () => [{ _id: "m", language: "Hindi", hostStage: "stage1", guestStage: "stage2", isActive: true }] });
   const hi = await ctrl._internal.trainerClass({ role: "teacher", language: "Hindi", teacherStage: "stage1", teacherSection: "None" });

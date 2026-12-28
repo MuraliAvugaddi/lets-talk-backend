@@ -74,11 +74,23 @@ const ADMIN_ROLES = ["manager", "admin"];
 //    accountant = 💰 fees (verification, fee status, monthly report)
 //    quality    = ✅ quality check (posters & reels, study material, messages to students)
 const OFFICE_ROLES = ["accountant", "quality"];
+// 🧑‍🏫 MENTOR = same powers as a manager in the admin panel (the server treats a mentor as a manager)
+const MENTOR_ROLES = ["mentor"];
 const FEE_ROLES = [...ADMIN_ROLES, "accountant"];
 const CONTENT_ROLES = [...ADMIN_ROLES, "quality"];
-const PANEL_ROLES = [...ADMIN_ROLES, ...OFFICE_ROLES]; // everyone who logs in to the admin panel
+const PANEL_ROLES = [...ADMIN_ROLES, ...MENTOR_ROLES, ...OFFICE_ROLES]; // everyone who logs in to the admin panel
+
+/**
+ * 🔁 A student's HOME mode = the trainer they belong to.
+ * "Converted for 2 days" (offline → online): mode = online, modeBase = offline →
+ * still the OFFLINE trainer's student (attendance shows there, not with the online trainer).
+ */
+const homeModeQuery = (mode) => ({
+  $or: [{ modeBase: mode }, { mode, modeBase: { $nin: ["online", "offline"] } }],
+});
 
 module.exports = {
+  homeModeQuery,
   STAGE_COUNT,
   normStage,
   stageNumber,
@@ -94,6 +106,7 @@ module.exports = {
   STAFF_ROLES,
   ADMIN_ROLES,
   OFFICE_ROLES,
+  MENTOR_ROLES,
   FEE_ROLES,
   CONTENT_ROLES,
   PANEL_ROLES,

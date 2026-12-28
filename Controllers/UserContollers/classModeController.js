@@ -43,7 +43,9 @@ const broadcast = async (req) => {
 
 const getClassModes = async (req, res) => {
   try {
-    const modes = await getModes();
+    // admins / managers see the REAL switches (an offline→online stage merge is not "rain")
+    const admin = req.user && ["admin", "manager"].includes(req.user.role);
+    const modes = await getModes({ raw: admin });
     res.status(200).json({ rain: view(modes.rain), assembly: view(modes.assembly) });
   } catch (error) {
     console.error("Get class modes error:", error);
@@ -65,8 +67,13 @@ const setMode = async (req, res, kind) => {
       update.note = String(req.body.reason || req.body.note || "").slice(0, 300);
       if (kind === "rain") update.stages = cleanStages(req.body.stages);
       if (kind === "assembly") {
-        const minutes = parseTime(req.body.startTime);
-        if (minutes === null) return res.status(400).json({ message: "Pick a start time, e.g. 11:00 AM" });
+        // no time sent (one-button special class) → starts now
+        let minutes = parseTime(req.body.startTime);
+        if (minutes === null && req.body.startTime) return res.status(400).json({ message: "Pick a start time, e.g. 11:00 AM" });
+        if (minutes === null) {
+          const p = require("../../utils/time").istParts();
+          minutes = p.hour * 60 + p.minute;
+        }
         update.startMinutes = minutes;
         update.startTime = formatTime(minutes);
         update.title = String(req.body.title || "").trim().slice(0, 120) || "Surendra Sir Special Class";

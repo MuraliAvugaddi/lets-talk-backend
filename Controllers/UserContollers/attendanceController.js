@@ -4,6 +4,7 @@ const { liveBlockReason, isLive } = require("../../utils/stageAccess");
 const User = require("../../Models/users");
 const SectionMerge = require("../../Models/sectionMerge");
 const { guestStagesOf, hostOfStage, stageName } = require("./hindiStageMergeController");
+const { englishGuestStagesOf } = require("./englishStageMergeController");
 const {
   dateKey,
   istMinutesOfDay,
@@ -22,8 +23,9 @@ const {
   isAll,
   isValidId,
   STAFF_ROLES,
+  homeModeQuery,
 } = require("../../utils/normalize");
-const { BATCHES, normBatch, stageBatch, enabledStageTimings, inBatchWindow, batchAt } = require("../../utils/batches");
+const { BATCHES, normBatch, stageBatch, enabledStageTimings, inBatchWindow, batchAt, pickArrivalBatch } = require("../../utils/batches");
 const BatchVisit = require("../../Models/batchVisit");
 const { practiceIndex } = require("./practiceController");
 const Practice = require("../../Models/practice");
@@ -119,10 +121,8 @@ const resolveBatch = (user, sentBatch, language, stage) =>
 const offlineBatchFor = (user, when, sentBatch, language, stage) => {
   if (!user || user.role !== "student") return resolveBatch(user, sentBatch, language, stage) || DEFAULT_BATCH;
   const own = stageBatch(user, language, stage);
-  const mins = istMinutesOfDay(when);
-  if (own && inBatchWindow(own, mins)) return own;
-  const running = batchAt(mins);
-  return (running && running.label) || own || normBatch(sentBatch) || DEFAULT_BATCH;
+  const pick = pickArrivalBatch(own, istMinutesOfDay(when), rules.STUDENT_GRACE_MIN);
+  return pick.label || own || normBatch(sentBatch) || DEFAULT_BATCH;
 };
 
 const evaluateArrival = (user, when, batchTime) =>
@@ -312,7 +312,12 @@ const joinOnlineClass = async (req, res) => {
     const batchTime = resolveBatch(user, req.body.batchStartTime || req.body.batchTime, language, stage);
 
     const modes = await getModes();
-    const wantsAssembly = !!(modes.assembly && (req.body.assembly === true || req.body.assembly === "true"));
+    // 🎙 special class ON → a student's normal class join IS the special class
+    //    (prepare-call sent them to Sir's room) → attendance for every stage they have
+    const wantsAssembly = !!(
+      modes.assembly &&
+      (req.body.assembly === true || req.body.assembly === "true" || user.role === "student")
+    );
 
     // 🎓 finished stage / dropout → study material only, no live class
     const blocked = liveBlockReason(user, language, stage, { assembly: wantsAssembly });
@@ -335,11 +340,13 @@ const joinOnlineClass = async (req, res) => {
     if (user.role === "student" && !isAbroad(user) && process.env.ENFORCE_BATCH_WINDOW !== "false") {
       const own = stageBatch(user, language, stage);
       const mins = istMinutesOfDay(now);
-      if (own && !inBatchWindow(own, mins)) {
-        const running = batchAt(mins);
+      // 🕐 judge on time / late for the class they are REALLY joining
+      //    (the app's batch can be stale: at 06:50 it may still say the 05:30 class)
+      const pick = pickArrivalBatch(own, mins, rules.STUDENT_GRACE_MIN);
+      if (pick.label) arrivalBatch = pick.label;
+      if (own && pick.other) {
         otherBatch = true;
-        joinedBatch = running ? running.label : "Outside class hours";
-        if (running) arrivalBatch = running.label; // on time / late is judged for the class they joined
+        joinedBatch = pick.label || "Outside class hours";
         await BatchVisit.findOneAndUpdate(
           { userId, date, language, stage, joinedBatch },
           {
@@ -672,7 +679,14 @@ const getAttendanceSheet = async (req, res) => {
     // The timing this student attends for the record's stage (each stage can have its own)
     const timingFor = (r, u) =>
       u.role === "student" ? stageBatch(u, r.language, normStage(r.stage)) || normBatch(r.batchTime) || "" : "";
-    const inBatch = (r, u) => !batchTime || timingFor(r, u) === batchTime || normBatch(r.batchTime) === batchTime;
+    // 🕒 Batch filter = the student's OWN timing for this stage. The class they happened
+    // to join (r.batchTime) counts only when the student has no timing set
+    // (before: a 6:30 PM student who once joined the 3:30 class showed under 3:30 PM).
+    const inBatch = (r, u) => {
+      if (!batchTime) return true;
+      const own = u.role === "student" ? stageBatch(u, r.language, normStage(r.stage)) : "";
+      return own ? own === batchTime : normBatch(r.batchTime) === batchTime;
+    };
 
     // One row per user+stage+language (removes legacy duplicates)
     const best = new Map();
@@ -1137,7 +1151,12 @@ const getAllStudentsFiltered = async (req, res) => {
 // =====================================================
 const getTrainerClassroomRoster = async (req, res) => {
   try {
-    const stage = normStage(req.query.stage) || "stage1";
+    let stage = normStage(req.query.stage) || "stage1";
+    // 🪜 Hindi level: Stage 2's / 4's / 6's / 7's list = the level class (Stage 1 / 3 / 5) with all its stages
+    if (normLanguage(req.query.language) === "Hindi") {
+      const lvl = await hostOfStage(stage);
+      if (lvl && lvl.virtual) stage = lvl.hostStage;
+    }
     const language = normLanguage(req.query.language) || "English";
     const isHindi = language === "Hindi";
     const mode = isAll(req.query.mode) ? null : normMode(req.query.mode);
@@ -1147,7 +1166,10 @@ const getTrainerClassroomRoster = async (req, res) => {
     studentQuery[`${isHindi ? "hindiAccess" : "englishAccess"}.${stage}`] = true;
 
     // Hindi classes are not split by mode or section (same behaviour as before)
-    if (mode && !isHindi) studentQuery.mode = mode;
+    // 🔁 converted students stay with their HOME trainer: an offline Stage 1 student who is
+    //    "online for 2 days" shows (with his online attendance) in the OFFLINE trainer's list,
+    //    not in the online trainer's list
+    if (mode && !isHindi) studentQuery.$and = [...(studentQuery.$and || []), homeModeQuery(mode)];
 
     const rawSection = String(req.query.section || "").trim();
     let hostSection = "";
@@ -1177,10 +1199,20 @@ const getTrainerClassroomRoster = async (req, res) => {
         studentQuery.$or = classStages.map((st) => ({ [`hindiAccess.${st}`]: true }));
       }
     }
+    // 🔀 ENGLISH STAGE MERGE: Stage 2 students sit in this Stage 1 class today
+    //    (online merge for online classes, offline merge for the classroom)
+    if (!isHindi) {
+      const guests = await englishGuestStagesOf(stage, mode === "offline" ? "offline" : "online");
+      if (guests.length) {
+        classStages = [stage, ...guests];
+        delete studentQuery[`englishAccess.${stage}`];
+        studentQuery.$or = classStages.map((st) => ({ [`englishAccess.${st}`]: true }));
+      }
+    }
     // the student's OWN stage in this class (guests keep their own stage)
     const ownStageOf = (s) => {
-      if (!isHindi || classStages.length === 1) return stage;
-      const a = s.hindiAccess || {};
+      if (classStages.length === 1) return stage;
+      const a = (isHindi ? s.hindiAccess : s.englishAccess) || {};
       return classStages.find((st) => a[st] === true) || stage;
     };
 

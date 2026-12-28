@@ -9,8 +9,10 @@
 //   GET  /api/admin/mode-changes?status=active|all&mode=online|offline&language=&stage=&q=
 //        → "Converted students" list in the admin app
 //
-// The trainer roster already lists students by their CURRENT mode, so a student
-// who is "online for 1 day" shows in the online trainer's list with a badge
+// 27 Dec: a converted student stays with their HOME trainer. An offline Stage 1
+// student who is "online for 2 days" joins the online class, but his attendance
+// (present / late / absent) shows in the OFFLINE Stage 1 trainer's list — not in
+// the online trainer's list (utils/normalize homeModeQuery).
 // (fields modeBase + modeTempUntil come with every student).
 // =====================================================
 const User = require("../../Models/users");

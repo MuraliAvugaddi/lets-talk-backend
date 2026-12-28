@@ -149,7 +149,7 @@ io.use(async (socket, next) => {
   const token = socket.handshake.auth?.token || socket.handshake.query?.token;
   if (token) {
     const { user } = await resolveUser(String(token));
-    if (user) socket.data.user = user;
+    if (user) socket.data.user = user.role === "mentor" ? { ...user, role: "manager", realRole: "mentor" } : user; // 🧑‍🏫 mentor = manager
   }
   next();
 });

@@ -43,13 +43,13 @@ test("stage / language normalization", () => {
   });
 });
 
-test("student: on time = join by start + 7 min (05:30 class → by 05:37), computed in IST", () => {
+test("student: on time = join by start + 4 min (05:30 class → by 05:34), computed in IST", () => {
   const { evaluateStudentBatchStatus: f } = _internal;
   assert.equal(f(ist(2026, 10, 15, 5, 31), "05:30 AM - 07:00 AM"), "Present");
   assert.equal(f(ist(2026, 10, 15, 5, 10), "5:30 AM - 7:00 AM"), "Present"); // 20 min early
-  assert.equal(f(ist(2026, 10, 15, 5, 37), "5:30 AM - 7:00 AM"), "Present"); // last on-time minute
-  assert.equal(f(ist(2026, 10, 15, 5, 38), "5:30 AM - 7:00 AM"), "Late");
-  assert.equal(f(ist(2026, 10, 15, 18, 36), "6:30 PM - 8:00 PM"), "Present");
+  assert.equal(f(ist(2026, 10, 15, 5, 34), "5:30 AM - 7:00 AM"), "Present"); // last on-time minute
+  assert.equal(f(ist(2026, 10, 15, 5, 35), "5:30 AM - 7:00 AM"), "Late");
+  assert.equal(f(ist(2026, 10, 15, 18, 34), "6:30 PM - 8:00 PM"), "Present");
   assert.equal(f(ist(2026, 10, 15, 15, 41), "03:30 PM - 05:00 PM"), "Late");
 });
 
@@ -72,7 +72,7 @@ test("trainer: ONLINE by 05:25 / 03:25, OFFLINE by 05:20 / 03:20 = Present, afte
   assert.deepEqual(t, { status: "Late", lateByMinutes: 9 });
   const off = arrivalInfo({ role: "teacher", mode: "offline" }, ist(2026, 10, 15, 15, 24), null);
   assert.deepEqual(off, { status: "Late", lateByMinutes: 4 });
-  const st = arrivalInfo({ role: "student" }, ist(2026, 10, 15, 5, 41), "05:30 AM - 07:00 AM");
+  const st = arrivalInfo({ role: "student" }, ist(2026, 10, 15, 5, 38), "05:30 AM - 07:00 AM");
   assert.deepEqual(st, { status: "Late", lateByMinutes: 4 });
 });
 
@@ -538,4 +538,53 @@ test("best student: class keys, score and ranking", () => {
   assert.equal(v.winner.name, "Lokesh");
   assert.equal(v.me.name, "Ramesh");
   assert.equal(v.winner.phone, undefined); // phones only for admins
+});
+
+test("🕐 class picked for on time / late: early join, other timing, upgrade cases", () => {
+  const { pickArrivalBatch } = require("../utils/batches");
+  const rules = require("../utils/attendanceRules");
+  const at = (h, m) => h * 60 + m;
+  const own = "07:00 AM - 08:30 AM";
+  const g = rules.STUDENT_GRACE_MIN;
+  const judge = (o, m) => {
+    const p = pickArrivalBatch(o, m, g);
+    return [p.label, p.other, rules.studentArrival(m, p.label).status];
+  };
+  assert.deepEqual(judge(own, at(6, 50)), [own, false, "Present"]); // early → on time (was Late)
+  assert.deepEqual(judge(own, at(7, 4)), [own, false, "Present"]); // start + 4
+  assert.deepEqual(judge(own, at(7, 5)), [own, false, "Late"]);
+  assert.deepEqual(judge(own, at(17, 2)), ["05:00 PM - 06:30 PM", true, "Present"]); // other timing, on time
+  assert.deepEqual(judge(own, at(17, 10)), ["05:00 PM - 06:30 PM", true, "Late"]);
+  // own 05:30 class but joins the 07:00 class just before it starts → on time there
+  assert.deepEqual(judge("05:30 AM - 07:00 AM", at(6, 55)), [own, true, "Present"]);
+  assert.deepEqual(judge("05:30 AM - 07:00 AM", at(6, 0)), ["05:30 AM - 07:00 AM", false, "Late"]);
+});
+
+test("🪜 Hindi levels: Stage 2→1, 4→3, 6/7→5; stale single-stage merges ignored; a level can join another level", async () => {
+  const path = require("path");
+  const R = (p) => require.resolve(path.join(__dirname, "..", p));
+  let db = [];
+  const saved = require.cache[R("Models/stageMerge.js")];
+  require.cache[R("Models/stageMerge.js")] = { exports: { find: () => ({ lean: async () => db, sort() { return this; } }) } };
+  delete require.cache[R("Controllers/UserContollers/hindiStageMergeController.js")];
+  const h = require("../Controllers/UserContollers/hindiStageMergeController.js");
+  const map = async () => {
+    const out = {};
+    for (const st of ["stage1", "stage2", "stage3", "stage4", "stage5", "stage6", "stage7"]) out[st] = (await h.effectiveHindiStage(st)).stage;
+    return out;
+  };
+  assert.deepEqual(await map(), { stage1: "stage1", stage2: "stage1", stage3: "stage3", stage4: "stage3", stage5: "stage5", stage6: "stage5", stage7: "stage5" });
+  assert.deepEqual(await h.guestStagesOf("stage5"), ["stage6", "stage7"]);
+  assert.equal((await h.effectiveHindiStage("stage2")).level, true);
+  delete require.cache[R("Controllers/UserContollers/hindiStageMergeController.js")];
+  db = [
+    { _id: "a", guestStage: "stage4", hostStage: "stage5", isActive: true }, // old single-stage merge → ignored
+    { _id: "b", guestStage: "stage3", hostStage: "stage1", isActive: true }, // Level 2 trainer absent → into Level 1
+  ];
+  const h2 = require("../Controllers/UserContollers/hindiStageMergeController.js");
+  assert.equal((await h2.effectiveHindiStage("stage4")).stage, "stage1");
+  assert.deepEqual(await h2.guestStagesOf("stage1"), ["stage2", "stage3", "stage4"]);
+  if (saved) require.cache[R("Models/stageMerge.js")] = saved;
+  else delete require.cache[R("Models/stageMerge.js")];
+  delete require.cache[R("Controllers/UserContollers/hindiStageMergeController.js")];
 });

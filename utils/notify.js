@@ -26,7 +26,7 @@ const notify = {
   // 🎙 special class set for today
   specialClassSet: (title, startTime) => {
     const t = `🎙 ${title || "Surendra Sir Special Class"}`;
-    const body = `Today at ${startTime}. Join from the app on time — attendance is counted.`;
+    const body = `Today at ${startTime}. Tap Join on your class as usual — today it takes you to Sir's class. Attendance is counted.`;
     keep({ kind: "special", title: t, message: body, language: "All" });
     return push.later(() =>
       push.toTopic("students", { title: t, body, data: { click: "assembly", type: "assembly" } })
@@ -125,6 +125,23 @@ const notify = {
         body: `${langStage(language, stage)} test is open now. Please complete it on time.`,
         data: { click: "tests", type: "test" },
       });
+    });
+  },
+
+  // 📚 new / updated study material → that stage's students (Messages page + push)
+  //    current stage AND finished stages (material only) get it
+  materialAdded: (language, stage, { month = 0, day = 0, title = "", updated = false } = {}) => {
+    const what = `${langStage(language, stage)}${month ? ` • Month ${month}` : ""}${day ? ` • Day ${day}` : ""}`;
+    const head = updated ? "📚 Study material updated" : "📚 New study material";
+    const body = `${what}${title ? ` — ${title}` : ""} is ready. Open Study Material in the app.`;
+    keep({ kind: "material", title: head, message: body, language, stages: [stage] });
+    return push.later(async () => {
+      const User = require("../Models/users");
+      const a = language === "Hindi" ? "hindiAccess" : "englishAccess";
+      const d = language === "Hindi" ? "hindiDone" : "englishDone";
+      const ids = await User.find({ role: "student", $or: [{ [`${a}.${stage}`]: true }, { [`${d}.${stage}`]: true }] }).distinct("_id");
+      if (!ids.length) return;
+      await push.toUsers(ids, { title: head, body, data: { click: "messages", type: "material" } });
     });
   },
 

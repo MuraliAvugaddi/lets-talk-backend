@@ -111,7 +111,7 @@ const userSchema = new mongoose.Schema(
     englishDone: accessShape,
     hindiDone: accessShape,
 
-    role: { type: String, enum: ["student", "teacher", "manager", "admin", "accountant", "quality"], default: "student" }, // accountant / quality = office dashboards
+    role: { type: String, enum: ["student", "teacher", "manager", "mentor", "admin", "accountant", "quality"], default: "student" }, // accountant / quality = office dashboards
     teacherStage: { type: String, default: "stage1" },
     teacherSection: { type: String, default: "None" },
   },

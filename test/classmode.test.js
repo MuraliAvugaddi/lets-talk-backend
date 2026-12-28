@@ -1,3 +1,5 @@
+// these tests check the admin Hindi stage merge itself → built-in Hindi levels off
+process.env.HINDI_LEVELS = "off";
 // Run: npm test   (no database, no Stream account needed)
 process.env.JWT_SECRET = process.env.JWT_SECRET || "test_secret_that_is_definitely_longer_than_32_chars";
 process.env.MONGO_URI = process.env.MONGO_URI || "mongodb://127.0.0.1:1/never-used";
@@ -95,15 +97,23 @@ test("principal class: admin hosts one call, everyone joins it, normal classes p
     assert.equal(r.body.host, undefined);
   }
 
-  // a trainer pressing the normal "Start live class" is told to join the principal class
-  const blocked = await run(onlineTrainer, { language: "English", stage: "stage1", section: "a", type: "class" });
-  assert.equal(blocked.code, 409);
-  assert.match(blocked.body.error, /Normal classes are paused/);
+  // 27 Dec: special class ON → a trainer's normal "Start live class" goes to Sir's class (listener)
+  const tr = await run(onlineTrainer, { language: "English", stage: "stage1", section: "a", type: "class" });
+  assert.equal(tr.code, 200);
+  assert.equal(tr.body.callId, host.body.callId);
+  assert.equal(tr.body.assembly, true);
+  assert.equal(tr.body.host, undefined);
 
-  // a student opening a normal class sees "not started"
-  const st = await run(onlineStudent, { language: "English", stage: "stage1", section: "a", type: "class" });
-  assert.equal(st.body.started, false);
-  assert.equal(st.body.assemblyActive, true);
+  // … and every student's normal "Join" (any language / stage / stream) goes to Sir's class
+  for (const body of [
+    { language: "English", stage: "stage6", section: "b", type: "class" },
+    { language: "Hindi", stage: "stage2", type: "class" },
+  ]) {
+    const st = await run(onlineStudent, body);
+    assert.equal(st.body.callId, host.body.callId);
+    assert.equal(st.body.started, true);
+    assert.equal(st.body.assembly, true);
+  }
 
   // removed → no principal class
   modes = { rain: null, assembly: null };

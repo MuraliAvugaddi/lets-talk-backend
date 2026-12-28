@@ -23,12 +23,59 @@ const STAGES = ["stage1", "stage2", "stage3", "stage4", "stage5", "stage6", "sta
 const isAdminUser = (u) => !!u && ADMIN_ROLES.includes(u.role);
 const stageName = (s) => `Stage ${String(s || "").replace(/[^0-9]/g, "")}`; // "stage2" → "Stage 2"
 
-// ---------- small memory cache (all active Hindi merges) ----------
+// =====================================================
+// 🪜 HINDI LEVELS — one trainer, one class per level (always on):
+//    Level 1 = Stage 1 + 2      → class of Stage 1
+//    Level 2 = Stage 3 + 4      → class of Stage 3
+//    Level 3 = Stage 5 + 6 + 7  → class of Stage 5
+//  • a Stage 2 student's Join opens Stage 1's class (Stage 4 → 3, Stage 6/7 → 5)
+//  • the level trainer (her profile stage can be any stage of the level) teaches that class
+//  • the trainer's class list / attendance shows ALL stages of the level
+//  • attendance + practice stay saved in the student's OWN stage
+//  An admin merge can still move a whole LEVEL (its first stage) into another level
+//  for a day; merges of single stages inside a level are ignored (the level covers them).
+//  HINDI_LEVELS=off in api.env → old behaviour (only admin merges).
+// =====================================================
+const LEVELS = [["stage1", "stage2"], ["stage3", "stage4"], ["stage5", "stage6", "stage7"]];
+const levelsOn = () => String(process.env.HINDI_LEVELS || "on").toLowerCase() !== "off";
+const levelOf = (st) => LEVELS.find((l) => l.includes(st)) || [st];
+const levelHost = (st) => (levelsOn() ? levelOf(st)[0] : st);
+const levelName = (st) => {
+  const i = LEVELS.findIndex((l) => l.includes(st));
+  return i < 0 ? "" : `Level ${i + 1}`;
+};
+
+/** real admin merges + the built-in level groups → rows { guestStage, hostStage, virtual } */
+const buildRows = (dbRows) => {
+  if (!levelsOn()) return dbRows;
+  // admin merges count only for a level's FIRST stage (= the level class)
+  const explicit = new Map();
+  for (const m of dbRows) if (levelHost(m.guestStage) === m.guestStage) explicit.set(m.guestStage, m);
+  const finalHost = (st) => {
+    let h = levelHost(st);
+    for (let i = 0; i < 3 && explicit.has(h); i++) h = levelHost(explicit.get(h).hostStage);
+    return h;
+  };
+  const rows = [];
+  for (const st of STAGES) {
+    const host = finalHost(st);
+    if (host === st) continue;
+    const real = explicit.get(levelHost(st)); // the level itself merged today?
+    rows.push(
+      real && levelHost(st) === st
+        ? real
+        : { _id: real ? real._id : `level-${st}`, guestStage: st, hostStage: host, virtual: !real, isActive: true }
+    );
+  }
+  return rows;
+};
+
+// ---------- small memory cache (all active Hindi merges + level groups) ----------
 let cache = null; // { at, rows }
 const CACHE_MS = 5000;
 const activeMerges = async () => {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.rows;
-  const rows = await StageMerge.find({ language: LANGUAGE, isActive: true }).lean();
+  const rows = buildRows(await StageMerge.find({ language: LANGUAGE, isActive: true }).lean());
   cache = { at: Date.now(), rows };
   return rows;
 };
@@ -44,7 +91,7 @@ const effectiveHindiStage = async (stage) => {
   if (!st) return { stage, mergedInto: null };
   try {
     const m = (await activeMerges()).find((x) => x.guestStage === st);
-    if (m) return { stage: m.hostStage, mergedInto: m.hostStage, mergeId: String(m._id) };
+    if (m) return { stage: m.hostStage, mergedInto: m.hostStage, mergeId: String(m._id), level: !!m.virtual };
   } catch (e) {
     console.error("Hindi merge lookup error (using own stage):", e.message);
   }
@@ -230,6 +277,10 @@ const cancelAllHindiMerges = async (req, res) => {
 };
 
 module.exports = {
+  levelHost,
+  levelName,
+  levelsOn,
+  LEVELS,
   getHindiMerges,
   mergeHindiStages,
   cancelHindiMerge,

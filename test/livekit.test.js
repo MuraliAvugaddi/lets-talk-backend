@@ -1,3 +1,5 @@
+// these tests check the admin Hindi stage merge itself → built-in Hindi levels off
+process.env.HINDI_LEVELS = "off";
 // 🎧 LiveKit audio classes: tokens, who may join which room, 2,000 students = 1 server request
 process.env.JWT_SECRET = "test_secret_that_is_definitely_longer_than_32_chars";
 process.env.MONGO_URI = "mongodb://127.0.0.1:1/never-used";

@@ -23,7 +23,7 @@ const clock = (v, d) => {
   return m === null || m === undefined ? d : m;
 };
 
-const STUDENT_GRACE_MIN = num(process.env.STUDENT_GRACE_MIN, 7);
+const STUDENT_GRACE_MIN = num(process.env.STUDENT_GRACE_MIN, 4); // 07:00 class → on time until 07:04
 // minutes BEFORE the class start a trainer must mark attendance
 const TRAINER_ONLINE_BEFORE_MIN = num(process.env.TRAINER_ONLINE_BEFORE_MIN, 5); // 05:25 / 03:25
 const TRAINER_OFFLINE_BEFORE_MIN = num(process.env.TRAINER_OFFLINE_BEFORE_MIN, 10); // 05:20 / 03:20
