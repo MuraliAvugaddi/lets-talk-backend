@@ -61,11 +61,13 @@ test("👨‍🏫 trainers in Sir's class: mic always allowed, never taken by th
   const tok = await lk.joinToken({ userId: "t1", name: "Trainer", room, staff: false, listener: false, role: "trainer" });
   const g = await grants(tok);
   assert.equal(g.canPublish, true);
-  assert.equal(JSON.parse(JSON.parse(Buffer.from(tok.split(".")[1], "base64url").toString()).metadata).role, "trainer");
+  const meta = JSON.parse(JSON.parse(Buffer.from(tok.split(".")[1], "base64url").toString()).metadata);
+  assert.equal(meta.role, "admin"); // old student apps: full volume + shown as trainer
+  assert.equal(meta.sirTrainer, true);
   // Sir locks the mics → students lose it, the trainer keeps it
   people = [
     { identity: "s1", metadata: '{"role":"user"}', permission: { canPublish: true } },
-    { identity: "t1", metadata: '{"role":"trainer"}', permission: { canPublish: true } },
+    { identity: "t1", metadata: '{"role":"admin","sirTrainer":true}', permission: { canPublish: true } },
   ];
   updates.length = 0;
   await lk.applyAssemblyMics(room, { state: JSON.stringify({ micLocked: true, allowed: [] }) });
@@ -82,7 +84,7 @@ test("🔇 'Mute everyone' mutes students only — trainers and Sir keep talking
   const talking = [{ type: TrackType.AUDIO, muted: false, sid: "TR_1" }];
   people = [
     { identity: "s1", metadata: '{"role":"user"}', tracks: talking },
-    { identity: "t1", metadata: '{"role":"trainer"}', tracks: talking },
+    { identity: "t1", metadata: '{"role":"admin","sirTrainer":true}', tracks: talking },
     { identity: "sir", metadata: '{"role":"admin"}', tracks: talking },
   ];
   const n = await lk.muteAllExcept("assembly_t4_20261229_v3", "sir");

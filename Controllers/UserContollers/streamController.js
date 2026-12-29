@@ -18,6 +18,10 @@ let cachedClient = null;
 // 🎙 Special class: is the admin's call live? (so 2,500 waiting students don't each ask Stream)
 const assemblyLive = new Map(); // callId → { live, at }
 const assemblyPushed = new Set(); // special classes that already sent "Sir is LIVE now"
+// 🧩 4 backend workers: tell every worker "push already sent" (else Sir re-joining or the
+//    manager joining on another worker sent the same "LIVE now" push again)
+const pushBus = require("../../utils/clusterBus");
+pushBus.on("stream.assemblyPushed", (id) => assemblyPushed.add(String(id)));
 const ASSEMBLY_CACHE_MS = 30000;
 
 // ⚡ NORMAL CLASSES: is this call live? — remembered for a few seconds.
@@ -196,7 +200,7 @@ const prepareCall = async (req, res) => {
           // 🔴 phones with the app CLOSED get a push "Sir is LIVE now" (once per special class,
           //    not again when the manager joins as co-host or Sir re-joins after a drop)
           if (!assemblyPushed.has(assemblyId)) {
-            assemblyPushed.add(assemblyId);
+            pushBus.publish("stream.assemblyPushed", assemblyId);
             try {
               require("../../utils/notify").specialClassLive(modes.assembly.title);
             } catch (_) {}

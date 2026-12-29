@@ -127,7 +127,14 @@ const joinToken = async ({ userId, name, room, staff, observer = false, speak = 
   const at = new AccessToken(process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET, {
     identity: observer ? identity || observerIdentity(userId) : String(userId),
     name: name || "User",
-    metadata: JSON.stringify({ role: observer ? "observer" : staff ? "admin" : role || "user" }), // apps read "admin" = trainer
+    // apps read "admin" = trainer. A trainer in Sir's class is sent as "admin" too (so the
+    // student apps ALREADY on the Play Store play their voice at full volume and show them as
+    // trainers) + sirTrainer:true, so the server knows not to mute them with "Mute everyone".
+    metadata: JSON.stringify(
+      role === "trainer" && !observer && !staff
+        ? { role: "admin", sirTrainer: true }
+        : { role: observer ? "observer" : staff ? "admin" : role || "user" }
+    ),
     ttl: "6h",
   });
   at.addGrant({
@@ -227,18 +234,19 @@ const muteUsers = async (room, identities) => {
 
 const muteAllExcept = async (room, keepIdentity) => {
   const list = await rooms().listParticipants(room);
-  const roleOf = (p) => {
+  const isSirTrainer = (p) => {
     try {
-      return JSON.parse(p.metadata || "{}").role || "";
+      const m = JSON.parse(p.metadata || "{}");
+      return m.sirTrainer === true || m.role === "trainer";
     } catch (_) {
-      return "";
+      return false;
     }
   };
   const talking = list.filter(
     (p) =>
       p.identity !== String(keepIdentity) &&
       !String(p.identity).startsWith("observer_") && // the admin / principal is never muted by "mute all"
-      roleOf(p) !== "trainer" && // 🎙 Sir's class: "Mute everyone" = students; trainers keep talking
+      !isSirTrainer(p) && // 🎙 Sir's class: "Mute everyone" = students; trainers keep talking
       (p.tracks || []).some((t) => t.type === TrackType.AUDIO && !t.muted)
   );
   await Promise.all(talking.map((p) => muteAudioOf(room, p)));
