@@ -109,7 +109,17 @@ const roomToken = async (req, res) => {
     }
     // 🎙 in Sir's class only Sir (admin / manager) has host powers — trainers are listeners
     const staff = isStaff(req.user) && (!isAssembly(room) || isAdminRole(req.user));
-    const token = await lk.joinToken({ userId: req.user._id, name: req.user.name, room, staff });
+    // 🎧 Sir's class: everyone except Sir / managers joins as a LISTENER (no mic track)
+    //    → a student can talk only when Sir allows them (or opens all mics)
+    const listener = isAssembly(room) && !isAdminRole(req.user);
+    const token = await lk.joinToken({
+      userId: req.user._id,
+      name: req.user.name,
+      room,
+      staff,
+      listener,
+      speak: listener && lk.mayTalk(room, req.user._id),
+    });
     res.status(200).json({ token, url: process.env.LIVEKIT_URL, room });
   } catch (e) {
     fail(res, e, "Could not join the class");
@@ -138,6 +148,14 @@ const setState = async (req, res) => {
     const text = JSON.stringify(custom);
     if (text.length > 60000) return res.status(400).json({ error: "State too large" });
     await lk.setRoomState(room, custom);
+    // 🎙 Sir's class: mic rules changed → give / take mic permission right away
+    if (isAssembly(room)) {
+      try {
+        await lk.applyAssemblyMics(room, custom);
+      } catch (e) {
+        console.error("Assembly mic rules error:", e.message);
+      }
+    }
     res.status(200).json({ success: true });
   } catch (e) {
     fail(res, e, "Could not update the class");

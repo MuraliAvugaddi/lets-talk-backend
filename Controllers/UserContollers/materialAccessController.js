@@ -38,6 +38,14 @@ const plan = (s) => {
 const STUDENT_FIELDS = "name englishAccess englishDone hindiAccess hindiDone isDropout";
 
 // GET /api/admin/material-access/preview
+// 📲 tell the student's phone LIVE → material unlocks / locks without refreshing
+//    (the student app already listens to "permissions_updated" → refreshes profile)
+const tellStudent = (req, userId, extra = {}) => {
+  try {
+    if (req.io && userId) req.io.to(String(userId)).emit("permissions_updated", { reason: "material", at: Date.now(), ...extra });
+  } catch (_) {}
+};
+
 const preview = async (req, res) => {
   try {
     let students = 0;
@@ -74,11 +82,13 @@ const openEarlier = async (req, res) => {
       if (ops.length) await User.bulkWrite(ops, { ordered: false });
       ops = [];
     };
+    const changedIds = [];
     const cursor = User.find(q).select(STUDENT_FIELDS).lean().cursor();
     for await (const s of cursor) {
       const p = plan(s);
       if (!p) continue;
       ops.push({ updateOne: { filter: { _id: s._id }, update: { $set: p.set } } });
+      changedIds.push(String(s._id));
       students += 1;
       stages += p.opened.length;
       if (userId) opened = p.opened;
@@ -86,6 +96,8 @@ const openEarlier = async (req, res) => {
     }
     await flush();
     if (students) (userId ? userCache.forget(userId) : userCache.clearAll());
+    // 📲 every student who got new material sees it at once
+    for (const id of changedIds) tellStudent(req, id, { open: true, opened: userId ? opened : undefined });
 
     const message = students
       ? userId
@@ -123,6 +135,7 @@ const setStage = async (req, res) => {
     }
     await User.updateOne({ _id: userId }, { $set: { [`${f.done}.${stage}`]: open } });
     userCache.forget(userId);
+    tellStudent(req, userId, { language, stage, open, label }); // 📲 live on the student's phone
     res.status(200).json({
       success: true,
       changed: true,

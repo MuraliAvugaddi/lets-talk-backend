@@ -101,3 +101,32 @@ test("admin list shows both; remove QR", async () => {
   assert.equal(off.body.upiId, "branch.desk@okaxis");
   assert.ok(deleted.includes("qr2"));
 });
+
+test("🏦 bank account: saved, cleaned, shown to students of that mode", async () => {
+  const s = await call(pay.updatePaymentSettings, {
+    user: admin, params: { mode: "online" },
+    body: { accountName: "Lets Speak with Surendra", accountNumber: "5010 0123-4567 89", ifsc: "hdfc0001234", bankName: "HDFC Bank", branch: "Dwaraka Nagar" },
+  });
+  assert.equal(s.code, 200, JSON.stringify(s.body));
+  const on = await call(pay.getPaymentInfo, { query: { mode: "online" } });
+  assert.equal(on.body.accountNumber, "50100123456789");
+  assert.equal(on.body.ifsc, "HDFC0001234");
+  assert.equal(on.body.accountName, "Lets Speak with Surendra");
+  assert.equal(on.body.bankName, "HDFC Bank");
+  assert.equal(on.body.upiId, "letsspeak@ybl"); // UPI untouched
+  const off = await call(pay.getPaymentInfo, { query: { mode: "offline" } });
+  assert.equal(off.body.accountNumber, "");
+});
+
+test("🏦 wrong account number / IFSC refused; account without IFSC refused; clear works", async () => {
+  let r = await call(pay.updatePaymentSettings, { user: admin, params: { mode: "offline" }, body: { accountNumber: "12ab" } });
+  assert.equal(r.code, 400);
+  r = await call(pay.updatePaymentSettings, { user: admin, params: { mode: "offline" }, body: { accountNumber: "123456789", ifsc: "HDFC123" } });
+  assert.equal(r.code, 400);
+  r = await call(pay.updatePaymentSettings, { user: admin, params: { mode: "offline" }, body: { accountNumber: "123456789" } });
+  assert.equal(r.code, 400);
+  r = await call(pay.updatePaymentSettings, { user: admin, params: { mode: "online" }, body: { accountNumber: "", ifsc: "" } });
+  assert.equal(r.code, 200);
+  const on = await call(pay.getPaymentInfo, { query: { mode: "online" } });
+  assert.equal(on.body.accountNumber, "");
+});

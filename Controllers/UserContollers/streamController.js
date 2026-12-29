@@ -17,6 +17,7 @@ let cachedClient = null;
 
 // 🎙 Special class: is the admin's call live? (so 2,500 waiting students don't each ask Stream)
 const assemblyLive = new Map(); // callId → { live, at }
+const assemblyPushed = new Set(); // special classes that already sent "Sir is LIVE now"
 const ASSEMBLY_CACHE_MS = 30000;
 
 // ⚡ NORMAL CLASSES: is this call live? — remembered for a few seconds.
@@ -192,6 +193,14 @@ const prepareCall = async (req, res) => {
           assemblyLive.set(assemblyId, { live: true, at: Date.now() });
           // everyone waiting on the "not started yet" screen joins right away
           if (req.io) req.io.emit("assembly_live", { callId: assemblyId, title: modes.assembly.title });
+          // 🔴 phones with the app CLOSED get a push "Sir is LIVE now" (once per special class,
+          //    not again when the manager joins as co-host or Sir re-joins after a drop)
+          if (!assemblyPushed.has(assemblyId)) {
+            assemblyPushed.add(assemblyId);
+            try {
+              require("../../utils/notify").specialClassLive(modes.assembly.title);
+            } catch (_) {}
+          }
         }
         return;
       }
@@ -347,17 +356,27 @@ const prepareCall = async (req, res) => {
         `${callStage !== stage ? ` (merged → ${callStage})` : ""} → ${callId}`
     );
 
-    // 👥 merged trainer joins the host class (speaks + helps). The host trainer opens it;
-    //    this trainer never resets / ends it.
+    // 👥 merged trainer → the SHARED class (speaks + helps).
+    //    • the other trainer already started → join it as it is (nothing is reset)
+    //    • nobody started yet → THIS trainer opens it now (no waiting for the other
+    //      trainer); when the other trainer comes, they join the same live class and
+    //      both teach together.
     if (coTrainer) {
-      let live = false;
-      try {
-        live = rtc === "livekit" ? await lk.isRoomLive(callId) : true;
-      } catch (_) {}
-      if (!live) {
-        return res.status(409).json({ error: `${coTrainer}'s class has not started yet. Tap Join again when its trainer starts.`, merged: true });
+      if (rtc !== "livekit") {
+        // old apps (Stream): keep the old rule — the host trainer opens it
+        return res.status(200).json({ callId, started: true, rtc, coTrainer: true, mergedInto: coTrainer });
       }
-      return res.status(200).json({ callId, started: true, rtc, coTrainer: true, mergedInto: coTrainer });
+      const ok = await hostCall(res, user, callId, { coTrainer: true, mergedInto: coTrainer }, rtc);
+      if (ok && req.io) {
+        req.io.to("admin_room").emit("live_rooms_changed", { room: callId, live: true, at: Date.now() });
+        if (type === "class") {
+          // students of BOTH stages / streams waiting on "class not started" join now
+          const sec = String(section || "").toUpperCase();
+          req.io.emit("class_started", { language, stage: callStage, section: sec, callId, at: Date.now() });
+          if (callStage !== stage) req.io.emit("class_started", { language, stage, section: sec, callId, at: Date.now() });
+        }
+      }
+      return;
     }
 
     if (STAFF_ROLES.includes(user.role)) {

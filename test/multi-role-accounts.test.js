@@ -115,6 +115,6 @@ test("filters: one of each kind", () => {
   assert.deepEqual(sameKindFilter("teacher"), { role: "teacher" });
   assert.deepEqual(sameKindFilter("admin"), { role: "admin" });
   // 🗂 office accounts (accountant / quality) are on the staff side too — never counted as students
-  assert.deepEqual(sameKindFilter("student"), { role: { $nin: ["teacher", "manager", "admin", "accountant", "quality"] } });
+  assert.deepEqual(sameKindFilter("student"), { role: { $nin: ["teacher", "manager", "mentor", "admin", "accountant", "quality"] } });
   assert.deepEqual(sameKindFilter("accountant"), { role: "accountant" });
 });

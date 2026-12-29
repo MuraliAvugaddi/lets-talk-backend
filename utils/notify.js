@@ -33,6 +33,16 @@ const notify = {
     );
   },
 
+  // 🔴 Sir is LIVE now (sent once, when the host opens the special class)
+  specialClassLive: (title) =>
+    push.later(() =>
+      push.toTopic("students", {
+        title: `🔴 ${title || "Surendra Sir Special Class"} is LIVE now`,
+        body: "Open the app and tap Join — today every class goes to Sir's class. Attendance is counted.",
+        data: { click: "assembly", type: "assembly" },
+      })
+    ),
+
   // ⏰ special class starts in 10 minutes
   specialClassSoon: (title, startTime) =>
     push.later(() =>

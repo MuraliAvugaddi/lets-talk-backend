@@ -56,6 +56,9 @@ const isRoomLive = async (name) => {
 const bus = require("./clusterBus");
 bus.on("livekit.markRoom", ({ name, started }) => roomState.set(name, { started, at: Date.now() }));
 const markRoom = (name, started) => bus.publish("livekit.markRoom", { name, started });
+bus.on("livekit.assemblyMic", ({ room, locked, allowed }) =>
+  assemblyMic.set(room, { locked, allowed: new Set(allowed || []), at: Date.now() })
+);
 
 setInterval(() => {
   const old = Date.now() - 10 * 60 * 1000;
@@ -93,7 +96,33 @@ const closeRoom = async (name) => {
 const observerIdentity = (userId) =>
   `observer_${String(userId)}_${require("crypto").randomBytes(3).toString("hex")}`;
 
-const joinToken = async ({ userId, name, room, staff, observer = false, speak = false, identity = "" }) => {
+// =====================================================
+// 🎙 SIR'S SPECIAL CLASS — students & trainers are LISTENERS
+//  500+ people each sending a (muted) mic made every phone set up hundreds of
+//  audio tracks → "track not bound after timeout" → 40% of phones lost Sir's voice
+//  (27 Dec: 211 of 518). Now only Sir / managers send audio; a student gets mic
+//  permission only when Sir allows them (or opens all mics). Rules come from the
+//  host app's room state { micLocked, allowed: [userId…] } and are kept in memory
+//  on every worker.
+// =====================================================
+const assemblyMic = new Map(); // room → { locked, allowed:Set, at }
+const micRuleOf = (room) => assemblyMic.get(room) || { locked: true, allowed: new Set() };
+const mayTalk = (room, userId) => {
+  const r = micRuleOf(room);
+  return !r.locked || r.allowed.has(String(userId));
+};
+const parseMicRule = (custom) => {
+  try {
+    const st = custom && custom.state;
+    const m = typeof st === "string" ? JSON.parse(st) : st;
+    if (!m || typeof m !== "object") return null;
+    return { locked: m.micLocked !== false, allowed: (Array.isArray(m.allowed) ? m.allowed : []).map(String) };
+  } catch (_) {
+    return null;
+  }
+};
+
+const joinToken = async ({ userId, name, room, staff, observer = false, speak = false, identity = "", listener = false }) => {
   const at = new AccessToken(process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET, {
     identity: observer ? identity || observerIdentity(userId) : String(userId),
     name: name || "User",
@@ -104,8 +133,8 @@ const joinToken = async ({ userId, name, room, staff, observer = false, speak = 
     roomJoin: true,
     room,
     canSubscribe: true,
-    canPublish: !observer || !!speak,
-    canPublishData: !observer,
+    canPublish: listener ? !!speak : !observer || !!speak,
+    canPublishData: !observer, // raise hand / chat still work for listeners
     canPublishSources: [TrackSource.MICROPHONE], // 🎧 audio only — nobody can send video
     canUpdateOwnMetadata: false,
     roomAdmin: !!staff && !observer,
@@ -207,7 +236,48 @@ const muteAllExcept = async (room, keepIdentity) => {
   return talking.length;
 };
 
+/** Sir changed the mic rules → remember them (all workers) and give / take mic permission now */
+const applyAssemblyMics = async (room, custom) => {
+  const rule = parseMicRule(custom);
+  if (!rule) return { changed: 0 };
+  bus.publish("livekit.assemblyMic", { room, locked: rule.locked, allowed: rule.allowed });
+  const allowed = new Set(rule.allowed);
+  const list = (await rooms().listParticipants(room)) || [];
+  const jobs = [];
+  for (const p of list) {
+    const id = String(p.identity || "");
+    if (id.startsWith("observer_")) continue; // Sir / managers listening
+    let role = "";
+    try {
+      role = JSON.parse(p.metadata || "{}").role || "";
+    } catch (_) {}
+    if (role === "admin") continue; // host / co-host keep their mic
+    const want = !rule.locked || allowed.has(id);
+    const has = !!(p.permission && p.permission.canPublish);
+    if (want === has) continue;
+    jobs.push(() =>
+      rooms()
+        .updateParticipant(room, id, {
+          permission: {
+            canSubscribe: true,
+            canPublish: want,
+            canPublishData: true,
+            canPublishSources: [TrackSource.MICROPHONE],
+            canUpdateMetadata: false,
+            hidden: false,
+          },
+        })
+        .catch((e) => console.error("Mic permission error:", id, e.message))
+    );
+  }
+  for (let i = 0; i < jobs.length; i += 20) await Promise.all(jobs.slice(i, i + 20).map((j) => j())); // 20 at a time
+  return { changed: jobs.length };
+};
+
 module.exports = {
+  mayTalk,
+  parseMicRule,
+  applyAssemblyMics,
   roomCheck,
   setObserverSpeaking,
   isConfigured,

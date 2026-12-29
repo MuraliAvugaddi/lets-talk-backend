@@ -6,6 +6,8 @@
 //   upiId      → e.g. letsspeak@ybl  (student can copy it or tap "Pay with UPI app")
 //   payeeName  → name shown in the UPI app
 //   note       → small line under the QR (optional)
+//   🏦 bank     → accountName, accountNumber, ifsc, bankName, branch (optional)
+//                (student: "Bank transfer" — copy each line → pay in any bank app)
 //
 // Student:  GET  /api/fee/payment-info?mode=online|offline
 // Admin:    GET  /api/fee/payment-settings
@@ -17,7 +19,15 @@ const { uploadPaymentQr, deleteFromCloudinary } = require("../../utils/cloudinar
 
 const KEY = "payment_settings";
 const MODES = ["online", "offline"];
-const EMPTY = { qrUrl: "", qrPublicId: "", upiId: "", payeeName: "", note: "", updatedAt: null, updatedByName: "" };
+const EMPTY = {
+  qrUrl: "", qrPublicId: "", upiId: "", payeeName: "", note: "",
+  accountName: "", accountNumber: "", ifsc: "", bankName: "", branch: "",
+  updatedAt: null, updatedByName: "",
+};
+
+// 🏦 account number: 6–20 digits • IFSC: 4 letters + 0 + 6 letters/digits (e.g. HDFC0001234)
+const ACC_RE = /^[0-9]{6,20}$/;
+const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
 // name@bank  (letters, numbers, dot, dash, underscore)
 const UPI_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,64}$/;
@@ -47,6 +57,11 @@ const publicView = (s) => ({
   upiId: s.upiId || "",
   payeeName: s.payeeName || "",
   note: s.note || "",
+  accountName: s.accountName || "",
+  accountNumber: s.accountNumber || "",
+  ifsc: s.ifsc || "",
+  bankName: s.bankName || "",
+  branch: s.branch || "",
   updatedAt: s.updatedAt || null,
 });
 
@@ -99,6 +114,28 @@ const updatePaymentSettings = async (req, res) => {
     if (body.payeeName !== undefined) cur.payeeName = str(body.payeeName, 60);
     if (body.note !== undefined) cur.note = str(body.note, 120);
 
+    // 🏦 bank account (all optional; empty = not shown to students)
+    if (body.accountNumber !== undefined) {
+      const acc = str(body.accountNumber, 30).replace(/[\s-]+/g, "");
+      if (acc && !ACC_RE.test(acc)) {
+        return res.status(400).json({ message: "Account number should be 6–20 digits" });
+      }
+      cur.accountNumber = acc;
+    }
+    if (body.ifsc !== undefined) {
+      const ifsc = str(body.ifsc, 20).replace(/\s+/g, "").toUpperCase();
+      if (ifsc && !IFSC_RE.test(ifsc)) {
+        return res.status(400).json({ message: "IFSC looks wrong. Example: HDFC0001234" });
+      }
+      cur.ifsc = ifsc;
+    }
+    if (body.accountName !== undefined) cur.accountName = str(body.accountName, 80);
+    if (body.bankName !== undefined) cur.bankName = str(body.bankName, 60);
+    if (body.branch !== undefined) cur.branch = str(body.branch, 60);
+    if (cur.accountNumber && !cur.ifsc) {
+      return res.status(400).json({ message: "Please enter the IFSC code with the account number" });
+    }
+
     let oldPublicId = "";
     if (req.file) {
       const up = await uploadPaymentQr(req.file.buffer);
@@ -143,4 +180,4 @@ const deletePaymentQr = async (req, res) => {
   }
 };
 
-module.exports = { getPaymentInfo, getPaymentSettings, updatePaymentSettings, deletePaymentQr, UPI_RE };
+module.exports = { getPaymentInfo, getPaymentSettings, updatePaymentSettings, deletePaymentQr, UPI_RE, ACC_RE, IFSC_RE };
