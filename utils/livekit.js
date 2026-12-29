@@ -122,11 +122,12 @@ const parseMicRule = (custom) => {
   }
 };
 
-const joinToken = async ({ userId, name, room, staff, observer = false, speak = false, identity = "", listener = false }) => {
+// role: "trainer" = a trainer in Sir's special class → may always talk, never auto-muted
+const joinToken = async ({ userId, name, room, staff, observer = false, speak = false, identity = "", listener = false, role = "" }) => {
   const at = new AccessToken(process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET, {
     identity: observer ? identity || observerIdentity(userId) : String(userId),
     name: name || "User",
-    metadata: JSON.stringify({ role: observer ? "observer" : staff ? "admin" : "user" }), // apps read "admin" = trainer
+    metadata: JSON.stringify({ role: observer ? "observer" : staff ? "admin" : role || "user" }), // apps read "admin" = trainer
     ttl: "6h",
   });
   at.addGrant({
@@ -226,10 +227,18 @@ const muteUsers = async (room, identities) => {
 
 const muteAllExcept = async (room, keepIdentity) => {
   const list = await rooms().listParticipants(room);
+  const roleOf = (p) => {
+    try {
+      return JSON.parse(p.metadata || "{}").role || "";
+    } catch (_) {
+      return "";
+    }
+  };
   const talking = list.filter(
     (p) =>
       p.identity !== String(keepIdentity) &&
       !String(p.identity).startsWith("observer_") && // the admin / principal is never muted by "mute all"
+      roleOf(p) !== "trainer" && // 🎙 Sir's class: "Mute everyone" = students; trainers keep talking
       (p.tracks || []).some((t) => t.type === TrackType.AUDIO && !t.muted)
   );
   await Promise.all(talking.map((p) => muteAudioOf(room, p)));
@@ -251,7 +260,7 @@ const applyAssemblyMics = async (room, custom) => {
     try {
       role = JSON.parse(p.metadata || "{}").role || "";
     } catch (_) {}
-    if (role === "admin") continue; // host / co-host keep their mic
+    if (role === "admin" || role === "trainer") continue; // host / co-host / trainers keep their mic
     const want = !rule.locked || allowed.has(id);
     const has = !!(p.permission && p.permission.canPublish);
     if (want === has) continue;

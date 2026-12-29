@@ -55,3 +55,37 @@ test("Sir allows one student → only that student gets mic; host / observers un
   await lk.applyAssemblyMics(room, { state: JSON.stringify({ micLocked: true, allowed: [] }) });
   assert.deepEqual(updates, [{ id: "s2", canPublish: false }]);
 });
+
+test("👨‍🏫 trainers in Sir's class: mic always allowed, never taken by the lock, not muted by 'Mute everyone'", async () => {
+  const room = "assembly_t3_20261229_v3";
+  const tok = await lk.joinToken({ userId: "t1", name: "Trainer", room, staff: false, listener: false, role: "trainer" });
+  const g = await grants(tok);
+  assert.equal(g.canPublish, true);
+  assert.equal(JSON.parse(JSON.parse(Buffer.from(tok.split(".")[1], "base64url").toString()).metadata).role, "trainer");
+  // Sir locks the mics → students lose it, the trainer keeps it
+  people = [
+    { identity: "s1", metadata: '{"role":"user"}', permission: { canPublish: true } },
+    { identity: "t1", metadata: '{"role":"trainer"}', permission: { canPublish: true } },
+  ];
+  updates.length = 0;
+  await lk.applyAssemblyMics(room, { state: JSON.stringify({ micLocked: true, allowed: [] }) });
+  assert.deepEqual(updates, [{ id: "s1", canPublish: false }]);
+});
+
+test("🔇 'Mute everyone' mutes students only — trainers and Sir keep talking", async () => {
+  const muted = [];
+  sdk.RoomServiceClient.prototype.mutePublishedTrack = async (room, id) => {
+    muted.push(id);
+    return {};
+  };
+  const { TrackType } = require("livekit-server-sdk");
+  const talking = [{ type: TrackType.AUDIO, muted: false, sid: "TR_1" }];
+  people = [
+    { identity: "s1", metadata: '{"role":"user"}', tracks: talking },
+    { identity: "t1", metadata: '{"role":"trainer"}', tracks: talking },
+    { identity: "sir", metadata: '{"role":"admin"}', tracks: talking },
+  ];
+  const n = await lk.muteAllExcept("assembly_t4_20261229_v3", "sir");
+  assert.equal(n, 1);
+  assert.deepEqual(muted, ["s1"]);
+});

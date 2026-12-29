@@ -111,7 +111,10 @@ const roomToken = async (req, res) => {
     const staff = isStaff(req.user) && (!isAssembly(room) || isAdminRole(req.user));
     // 🎧 Sir's class: everyone except Sir / managers joins as a LISTENER (no mic track)
     //    → a student can talk only when Sir allows them (or opens all mics)
-    const listener = isAssembly(room) && !isAdminRole(req.user);
+    //    👨‍🏫 trainers are NOT listeners: they may talk any time (Sir's "Mute everyone"
+    //    only mutes students) — they help Sir run the class
+    const trainerInSirClass = isAssembly(room) && req.user.role === "teacher";
+    const listener = isAssembly(room) && !isAdminRole(req.user) && !trainerInSirClass;
     const token = await lk.joinToken({
       userId: req.user._id,
       name: req.user.name,
@@ -119,6 +122,7 @@ const roomToken = async (req, res) => {
       staff,
       listener,
       speak: listener && lk.mayTalk(room, req.user._id),
+      role: trainerInSirClass ? "trainer" : "",
     });
     res.status(200).json({ token, url: process.env.LIVEKIT_URL, room });
   } catch (e) {
