@@ -1121,6 +1121,14 @@ const getBatchSummary = async (req, res) => {
     ]);
 
     const batches = summarizeBatches({ students, records, language, stage });
+    // 🔒 trainers never get student phone numbers
+    if (String(req.user?.role || "") === "teacher") {
+      for (const b of batches) {
+        for (const k of ["present", "late", "partial", "absent", "fromOther", "elsewhere"]) {
+          for (const p of b[k] || []) delete p.phone;
+        }
+      }
+    }
     const totals = batches.reduce(
       (t, b) => {
         for (const k of Object.keys(t)) t[k] += b.counts[k];
