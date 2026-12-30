@@ -1032,6 +1032,7 @@ const summarizeBatches = ({ students, records, language, stage, now = new Date()
         userId: s._id,
         name: s.name,
         phone: s.phone,
+        countryCode: s.countryCode || "91", // 📞 / WhatsApp from the admin app (abroad students)
         stage: t.stage,
         language: t.language,
         section: s.onlineSection || "",
@@ -1115,7 +1116,7 @@ const getBatchSummary = async (req, res) => {
 
     const [students, records] = await Promise.all([
       User.find(studentQuery)
-        .select("name phone mode onlineSection batchTime englishBatch hindiBatch englishAccess hindiAccess")
+        .select("name phone countryCode mode onlineSection batchTime englishBatch hindiBatch englishAccess hindiAccess")
         .lean(),
       Attendance.find(recordQuery).lean(),
     ]);
@@ -1125,7 +1126,10 @@ const getBatchSummary = async (req, res) => {
     if (String(req.user?.role || "") === "teacher") {
       for (const b of batches) {
         for (const k of ["present", "late", "partial", "absent", "fromOther", "elsewhere"]) {
-          for (const p of b[k] || []) delete p.phone;
+          for (const p of b[k] || []) {
+            delete p.phone;
+            delete p.countryCode;
+          }
         }
       }
     }
