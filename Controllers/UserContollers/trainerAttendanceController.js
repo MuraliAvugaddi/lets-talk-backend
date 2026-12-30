@@ -200,7 +200,12 @@ const threshold = (v) => {
 };
 
 // GET /api/admin/trainer-attendance?range=7d&language=
-const overview = async (req, res) => {
+const overview = async (req, res, next) => {
+  // ⚠️ SAME address as the "Trainer check-in" screen (GET /admin/trainer-attendance?date=…,
+  //    getTrainerAttendance — morning + afternoon, phone, status). This one is only for
+  //    "Students by trainer" (?range=7d). Without ?range → hand over to the check-in route
+  //    (before: check-in got this data → every trainer "No Phone", "Shift • Absent • not marked").
+  if (!req.query.range && typeof next === "function") return next();
   try {
     const r = rangeDays(String(req.query.range || "7d"));
     const language = normLanguage(req.query.language);
