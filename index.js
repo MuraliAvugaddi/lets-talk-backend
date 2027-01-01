@@ -222,9 +222,10 @@ const runStartupMigrations = async () => {
   await drop("attendances", "userId_1_stage_1_date_1_batchTime_1", "replaced by index that includes language");
   await drop("users", "phone_1", "same number may now have a student AND a trainer account (phone_1_role_1)");
   await drop("studymaterials", "language_1_stage_1_day_1", "English Stage 5–7 materials now have months (index includes month)");
+  await drop("staffattendances", "userId_1_date_1", "office staff now mark twice a day (morning + afternoon)");
 
   // Build the new indexes defined in the models
-  for (const name of ["User", "Attendance", "Result", "Test", "StudyMaterial", "ClubAttendance", "ClubAccess", "ClubAccessLog", "ChatThread", "ChatMessage"]) {
+  for (const name of ["User", "Attendance", "Result", "Test", "StudyMaterial", "ClubAttendance", "ClubAccess", "ClubAccessLog", "ChatThread", "ChatMessage", "StaffAttendance", "TrainerLeave", "Admission"]) {
     try {
       await mongoose.model(name).syncIndexes();
     } catch (err) {
@@ -315,6 +316,20 @@ const tempModeCron = schedule(
   cronOptions
 );
 
+// 🔁 every minute: trainers with two shifts → online / offline by the clock (12:00 noon)
+const trainerShiftCron = schedule(
+  "* * * * *",
+  async () => {
+    try {
+      if (mongoose.connection.readyState !== 1) return;
+      await require("./utils/trainerShift").applyAll(io);
+    } catch (e) {
+      console.error("trainer shift:", e.message);
+    }
+  },
+  cronOptions
+);
+
 // =====================================================
 // START / SHUTDOWN
 // =====================================================
@@ -344,6 +359,7 @@ const shutdown = async () => {
     feeReminderCron.stop();
     specialClassCron.stop();
     tempModeCron.stop();
+    trainerShiftCron.stop();
     io.close();
     server.close();
     await mongoose.connection.close();
@@ -371,6 +387,7 @@ const stopCrons = () => {
   feeReminderCron.stop();
   specialClassCron.stop();
   tempModeCron.stop();
+  trainerShiftCron.stop();
 };
 
 module.exports = { app, server, io, startServer, runStartupMigrations, stopCrons };

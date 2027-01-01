@@ -80,6 +80,8 @@ const arrivalInfo = (user, when, batchTime) => {
   const mins = istMinutesOfDay(when);
   // 🗣 club trainer: no class timing → always Present when she starts the club
   if (require("../../utils/club").isClubTrainer(user)) return { status: "Present", lateByMinutes: 0 };
+  // 👤 1:1 trainer: classes at each student's own time → Present when he starts
+  if (require("../../utils/oneToOne").isOneTrainer(user)) return { status: "Present", lateByMinutes: 0 };
   if (isStaff(user)) {
     const a = rules.trainerArrival(mins, user.mode);
     return { status: a.status, lateByMinutes: a.lateByMinutes };
@@ -309,7 +311,12 @@ const joinOnlineClass = async (req, res) => {
       return clubs.joinClub(req, res, user, { language, stage });
     }
 
-    const batchTime = resolveBatch(user, req.body.batchStartTime || req.body.batchTime, language, stage);
+    // 👤 1:1 student: his own slot ("10:00 AM - 12:00 PM") decides on time / late
+    const oneSlot =
+      user.role === "student" && require("../../utils/oneToOne").isOneStudent(user, language)
+        ? require("../../utils/oneToOne").slotLabel(user.oneToOne)
+        : "";
+    const batchTime = oneSlot || resolveBatch(user, req.body.batchStartTime || req.body.batchTime, language, stage);
 
     const modes = await getModes();
     // 🎙 special class ON → a student's normal class join IS the special class
@@ -337,7 +344,7 @@ const joinOnlineClass = async (req, res) => {
     let otherBatch = false;
     let joinedBatch = "";
     let arrivalBatch = batchTime;
-    if (user.role === "student" && !isAbroad(user) && process.env.ENFORCE_BATCH_WINDOW !== "false") {
+    if (!oneSlot && user.role === "student" && !isAbroad(user) && process.env.ENFORCE_BATCH_WINDOW !== "false") {
       const own = stageBatch(user, language, stage);
       const mins = istMinutesOfDay(now);
       // 🕐 judge on time / late for the class they are REALLY joining
@@ -837,9 +844,12 @@ const getTrainerAttendance = async (req, res) => {
     if (language) teacherQuery.language = language;
     if (stage) teacherQuery.teacherStage = { $regex: `^stage\\s*${stage.replace("stage", "")}$`, $options: "i" };
 
-    const [trainers, holiday] = await Promise.all([
+    const leaveCtl = require("./trainerLeaveController");
+    const [trainers, holiday, leaves, permissions] = await Promise.all([
       User.find(teacherQuery).select("name phone mode language role teacherStage teacherSection").lean(),
       holidayFor(date, "teacher"),
+      leaveCtl.leavesOn(date), // 🌴 userId → full / morning / afternoon
+      leaveCtl.permissionsOn(date), // 🕐 userId → [{outLabel, backLabel, minutes, reason}]
     ]);
     const ids = trainers.map((t) => t._id);
     const records = ids.length
@@ -897,17 +907,23 @@ const getTrainerAttendance = async (req, res) => {
       };
     };
 
-    const rank = { Late: 3, Present: 2, Upcoming: 1, Holiday: 1, Absent: 0 };
+    const rank = { Late: 3, Present: 2, Upcoming: 1, Holiday: 1, Leave: 1, Absent: 0 };
     const out = trainers.map((t) => {
       const recs = records.filter((r) => String(r.userId) === String(t._id));
       const morning = shiftView(recs, "morning", t);
       const afternoon = shiftView(recs, "afternoon", t);
+      // 🌴 on leave → "Leave", not Absent (half day = only that shift)
+      const lv = leaves.get(String(t._id));
+      for (const sh of [morning, afternoon]) {
+        if (lv && (lv === "full" || lv === sh.shift) && (sh.status === "Absent" || sh.status === "Upcoming")) sh.status = "Leave";
+      }
       const states = [morning.status, afternoon.status];
       const came = states.filter((x) => x === "Present" || x === "Late").length;
       let status = "Absent";
       if (states.includes("Late")) status = "Late";
       else if (states.includes("Present")) status = "Present";
       else if (holiday) status = "Holiday";
+      else if (states.includes("Leave")) status = "Leave";
       else if (states.every((x) => x === "Upcoming")) status = "Upcoming";
       return {
         _id: t._id,
@@ -923,15 +939,18 @@ const getTrainerAttendance = async (req, res) => {
         shiftsAttended: came,
         lateMinutes: (morning.lateByMinutes || 0) + (afternoon.lateByMinutes || 0),
         status,
+        leave: lv || null, // 🌴 full / morning / afternoon
+        permissions: permissions.get(String(t._id)) || [], // 🕐 out 5:00 PM → back 6:20 PM
       };
     });
     out.sort((a, b) => (rank[b.status] ?? 0) - (rank[a.status] ?? 0) || String(a.name).localeCompare(String(b.name)));
 
-    const totals = { total: out.length, present: 0, late: 0, absent: 0, holiday: 0, shiftsAttended: 0, shiftsLate: 0 };
+    const totals = { total: out.length, present: 0, late: 0, absent: 0, holiday: 0, leave: 0, shiftsAttended: 0, shiftsLate: 0 };
     for (const t of out) {
       if (t.status === "Present") totals.present++;
       else if (t.status === "Late") totals.late++;
       else if (t.status === "Holiday") totals.holiday++;
+      else if (t.status === "Leave") totals.leave++;
       else if (t.status === "Absent") totals.absent++;
       totals.shiftsAttended += t.shiftsAttended;
       totals.shiftsLate += [t.morning, t.afternoon].filter((x) => x.status === "Late").length;
@@ -1163,6 +1182,8 @@ const getAllStudentsFiltered = async (req, res) => {
 // =====================================================
 const getTrainerClassroomRoster = async (req, res) => {
   try {
+    // 👤 1:1 trainer: his 1:1 students (each with his own slot + stage)
+    if (req.user && require("../../utils/oneToOne").isOneTrainer(req.user)) return oneToOneRoster(req, res);
     let stage = normStage(req.query.stage) || "stage1";
     // 🪜 Hindi level: Stage 2's / 4's / 6's / 7's list = the level class (Stage 1 / 3 / 5) with all its stages
     if (normLanguage(req.query.language) === "Hindi") {
@@ -1176,6 +1197,8 @@ const getTrainerClassroomRoster = async (req, res) => {
 
     const studentQuery = { role: "student" };
     studentQuery[`${isHindi ? "hindiAccess" : "englishAccess"}.${stage}`] = true;
+    // 👤 1:1 students of this language are in their own private class, not in this list
+    studentQuery.$nor = [{ "oneToOne.on": true, "oneToOne.language": language }];
 
     // Hindi classes are not split by mode or section (same behaviour as before)
     // 🔁 converted students stay with their HOME trainer: an offline Stage 1 student who is
@@ -1319,6 +1342,38 @@ const getTrainerClassroomRoster = async (req, res) => {
     console.error("Trainer Classroom Roster Error:", error);
     res.status(500).json({ message: "Server Error" });
   }
+};
+
+// 👤 1:1 trainer's list: same shape as the class roster (trainer app needs no change)
+const oneToOneRoster = async (req, res) => {
+  const one = require("../../utils/oneToOne");
+  const date = normalizeDateKey(req.query.date) || dateKey();
+  const students = await User.find({ role: "student", "oneToOne.on": true, "oneToOne.trainerId": req.user._id })
+    .select("-password -sessionToken -phone -countryCode -phoneNational") // 🔒 no phone numbers for trainers
+    .lean();
+  const records = students.length
+    ? await Attendance.find({ userId: { $in: students.map((s) => s._id) }, date: { $in: legacyDateVariants(date) } }).lean()
+    : [];
+  const now = new Date();
+  const roster = one.pickNow(students).sorted.map((s) => {
+    const language = s.oneToOne.language;
+    const classStage = one.studentStage(s, language) || "stage1";
+    const base = { ...s, classStage, batchTime: one.slotLabel(s.oneToOne), oneToOne: true, slotState: one.slotState(s.oneToOne) };
+    const record = records
+      .filter((r) => String(r.userId) === String(s._id) && r.language === language)
+      .reduce((best, r) => pickBest(best, r), null);
+    if (!record) return { ...base, attendanceStatus: "Absent", totalMinutesSpent: 0, markedAt: null };
+    const mins = liveMinutes(record, now);
+    return {
+      ...base,
+      attendanceStatus: deriveOnlineStatus(mins, record.arrivalStatus || record.status),
+      totalMinutesSpent: mins,
+      lateByMinutes: record.lateByMinutes || 0,
+      markedAt: record.firstJoinAt || record.joinTime || null,
+      inClassNow: !!record.joinTime,
+    };
+  });
+  res.status(200).json({ total: roster.length, students: roster, oneToOne: true, merge: { hostSection: "", guestSections: [], mergedInto: null } });
 };
 
 // =====================================================

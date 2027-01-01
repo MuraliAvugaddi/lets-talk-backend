@@ -1,15 +1,20 @@
 // =====================================================
 // 🗂️ OFFICE STAFF ATTENDANCE  (admin panel people mark their own attendance)
 //
-//   POST /api/staff/attendance/mark          → today's attendance (no location)
-//        on time (office start + grace) = Present, later = Late
-//   GET  /api/staff/attendance/me?month=YYYY-MM   → my days this month + today
-//   GET  /api/staff/attendance?date=DD-MM-YYYY    → (owner/manager) every office person today
+//   TWO marks a day, like trainers:
+//     🌅 Morning   — mark by 5:30 AM  (after that = Late, minutes shown)
+//     🌇 Afternoon — mark by 3:30 PM  (after that = Late, minutes shown)
+//   Before 12:00 noon the tap counts for the morning, after 12:00 for the afternoon.
+//   The owner / manager can change the times (⚙️ in My Attendance).
+//
+//   POST /api/staff/attendance/mark          → mark the CURRENT shift (no location)
+//   GET  /api/staff/attendance/me?month=YYYY-MM   → my days this month + today (both shifts)
+//   GET  /api/staff/attendance?date=DD-MM-YYYY    → (owner/manager) every office person, both shifts
 //   GET  /api/staff/attendance/month?month=YYYY-MM → (owner/manager) every office person, whole month
-//   PUT  /api/staff/attendance/settings  { startTime: "09:30", graceMinutes: 10 }  (owner/manager)
+//   PUT  /api/staff/attendance/settings  { morningStart: "05:30", afternoonStart: "15:30", graceMinutes: 0 }
 //
 // Who: owner (admin), manager, accountant, quality check. Trainers keep their own
-// check-in with location in the trainer app — this is only for office staff.
+// check-in in the trainer app — this is only for office staff.
 // =====================================================
 const User = require("../../Models/users");
 const StaffAttendance = require("../../Models/staffAttendance");
@@ -18,7 +23,9 @@ const { PANEL_ROLES, ADMIN_ROLES } = require("../../utils/normalize");
 const { dateKey, istParts } = require("../../utils/time");
 
 const KEY = "staff_attendance";
-const DEFAULTS = { startTime: "09:30", graceMinutes: 10 };
+const DEFAULTS = { morningStart: "05:30", afternoonStart: "15:30", graceMinutes: 0, splitAt: "12:00" };
+const SHIFTS = ["morning", "afternoon"];
+const SHIFT_NAMES = { morning: "Morning", afternoon: "Afternoon" };
 const pad = (n) => String(n).padStart(2, "0");
 const ROLE_NAMES = { admin: "Owner", manager: "Manager", mentor: "Mentor", accountant: "Accounts", quality: "Quality check" };
 
@@ -37,6 +44,7 @@ const toMinutes = (hhmm) => {
   const [h, m] = String(hhmm).split(":").map(Number);
   return h * 60 + m;
 };
+const fromMinutes = (mins) => `${pad(Math.floor(mins / 60) % 24)}:${pad(mins % 60)}`;
 /** "09:30" → "9:30 AM" */
 const label = (hhmm) => {
   const [h, m] = String(hhmm).split(":").map(Number);
@@ -47,21 +55,56 @@ const settings = async () => {
   const row = await AppConfig.findOne({ key: KEY }).lean();
   const v = (row && row.value) || {};
   return {
-    startTime: cleanTime(v.startTime) || DEFAULTS.startTime,
+    morningStart: cleanTime(v.morningStart) || DEFAULTS.morningStart,
+    afternoonStart: cleanTime(v.afternoonStart) || DEFAULTS.afternoonStart,
+    // 0 = must mark BEFORE the start time (5:30 AM / 3:30 PM)
     graceMinutes: Number.isFinite(Number(v.graceMinutes)) ? Math.max(0, Math.min(120, Math.round(Number(v.graceMinutes)))) : DEFAULTS.graceMinutes,
+    splitAt: DEFAULTS.splitAt,
   };
 };
 
-/** Present / Late for a check-in at [now] */
-const statusAt = (now, s) => {
+const minutesNow = (now) => {
   const p = istParts(now);
-  const late = p.hour * 60 + p.minute - toMinutes(s.startTime);
-  return late > s.graceMinutes ? { status: "Late", lateByMinutes: late } : { status: "Present", lateByMinutes: 0 };
+  return p.hour * 60 + p.minute;
+};
+/** before 12:00 noon = morning, after = afternoon */
+const shiftAt = (now, s = DEFAULTS) => (minutesNow(now) < toMinutes(s.splitAt) ? "morning" : "afternoon");
+const startOf = (shift, s) => (shift === "afternoon" ? s.afternoonStart : s.morningStart);
+
+/** Present / Late for a mark at [now] in its shift */
+const statusAt = (now, s) => {
+  const shift = shiftAt(now, s);
+  const start = startOf(shift, s);
+  const late = minutesNow(now) - toMinutes(start);
+  return late > s.graceMinutes
+    ? { shift, status: "Late", lateByMinutes: late, startTime: start }
+    : { shift, status: "Present", lateByMinutes: 0, startTime: start };
 };
 
-const publicSettings = (s) => ({ ...s, startLabel: label(s.startTime), onTimeUntil: label(`${pad(Math.floor((toMinutes(s.startTime) + s.graceMinutes) / 60) % 24)}:${pad((toMinutes(s.startTime) + s.graceMinutes) % 60)}`) });
+const publicSettings = (s, now = new Date()) => {
+  const until = (hhmm) => label(fromMinutes(toMinutes(hhmm) + s.graceMinutes));
+  const shift = shiftAt(now, s);
+  return {
+    ...s,
+    startTime: s.morningStart, // (older admin app)
+    morningLabel: label(s.morningStart),
+    afternoonLabel: label(s.afternoonStart),
+    morningUntil: until(s.morningStart),
+    afternoonUntil: until(s.afternoonStart),
+    shift, // the shift running now
+    shiftName: SHIFT_NAMES[shift],
+    startLabel: label(startOf(shift, s)),
+    onTimeUntil: until(startOf(shift, s)),
+  };
+};
+
+/** rows saved before shifts existed have no `shift` → take it from the mark time */
+const shiftOf = (r) => (SHIFTS.includes(r.shift) ? r.shift : shiftAt(r.markedAt || new Date()));
+
 const row = (r) => ({
   date: r.date,
+  shift: shiftOf(r),
+  shiftName: SHIFT_NAMES[shiftOf(r)],
   status: r.status,
   lateByMinutes: r.lateByMinutes || 0,
   markedAt: r.markedAt,
@@ -71,6 +114,30 @@ const row = (r) => ({
   })(),
 });
 
+/** rows of one person → { "DD-MM-YYYY": { morning: row, afternoon: row } } */
+const byDay = (rows) => {
+  const out = {};
+  for (const r of rows) {
+    const d = (out[r.date] = out[r.date] || {});
+    d[shiftOf(r)] = row(r);
+  }
+  return out;
+};
+
+/** one word for a day (calendar colour): Late if any shift late, Present if marked, else "" */
+const dayStatus = (d) => {
+  const marks = SHIFTS.map((k) => d && d[k]).filter(Boolean);
+  if (!marks.length) return "";
+  if (marks.some((m) => m.status === "Late")) return "Late";
+  return marks.length === SHIFTS.length ? "Present" : "Partial";
+};
+
+/** shifts that are already over (or running) and can be counted as absent if not marked */
+const shiftsToCount = (dateStr, today, nowShift) => {
+  if (dateStr !== today) return SHIFTS;
+  return nowShift === "afternoon" ? ["morning"] : []; // today: running shift is not absent yet
+};
+
 // POST /api/staff/attendance/mark
 const markMine = async (req, res) => {
   try {
@@ -79,36 +146,49 @@ const markMine = async (req, res) => {
     const now = new Date();
     const date = dateKey(now);
     const p = istParts(now);
-    const existing = await StaffAttendance.findOne({ userId: u._id, date }).lean();
-    if (existing) {
-      return res.status(200).json({ success: true, already: true, message: `Already marked ${existing.status} at ${row(existing).time}`, today: row(existing) });
-    }
     const s = await settings();
-    const { status, lateByMinutes } = statusAt(now, s);
+    const { shift, status, lateByMinutes, startTime } = statusAt(now, s);
+    const todays = await StaffAttendance.find({ userId: u._id, date }).lean();
+    const existing = todays.find((r) => shiftOf(r) === shift);
+    if (existing) {
+      return res.status(200).json({
+        success: true,
+        already: true,
+        message: `${SHIFT_NAMES[shift]} already marked ${existing.status} at ${row(existing).time}`,
+        today: row(existing),
+        shifts: byDay(todays)[date] || {},
+      });
+    }
     const doc = await StaffAttendance.findOneAndUpdate(
-      { userId: u._id, date },
+      { userId: u._id, date, shift },
       {
         $setOnInsert: {
           userId: u._id,
           name: u.name || "",
           role: u.role,
           date,
+          shift,
           month: `${p.year}-${pad(p.month)}`,
           markedAt: now,
           status,
           lateByMinutes,
-          startTime: s.startTime,
+          startTime,
         },
       },
       { upsert: true, returnDocument: "after" }
     ).lean();
+    const all = [...todays, doc];
     res.status(200).json({
       success: true,
-      message: status === "Present" ? "✅ Marked Present — on time" : `⏰ Marked Late — ${lateByMinutes} min after ${label(s.startTime)}`,
+      message:
+        status === "Present"
+          ? `✅ ${SHIFT_NAMES[shift]} marked Present — on time`
+          : `⏰ ${SHIFT_NAMES[shift]} marked Late — ${lateByMinutes} min after ${label(startTime)}`,
       today: row(doc),
+      shifts: byDay(all)[date] || {},
     });
   } catch (e) {
-    if (e && e.code === 11000) return res.status(200).json({ success: true, already: true, message: "Already marked today" });
+    if (e && e.code === 11000) return res.status(200).json({ success: true, already: true, message: "Already marked for this shift" });
     console.error("Staff attendance mark error:", e);
     res.status(500).json({ message: "Server Error" });
   }
@@ -120,21 +200,32 @@ const mine = async (req, res) => {
     const u = req.user;
     const p = istParts();
     const month = /^\d{4}-\d{2}$/.test(String(req.query.month || "")) ? String(req.query.month) : `${p.year}-${pad(p.month)}`;
-    const [rows, today, s] = await Promise.all([
+    const today = dateKey();
+    const [rows, todays, s] = await Promise.all([
       StaffAttendance.find({ userId: u._id, month }).sort({ markedAt: -1 }).lean(),
-      StaffAttendance.findOne({ userId: u._id, date: dateKey() }).lean(),
+      StaffAttendance.find({ userId: u._id, date: today }).lean(),
       settings(),
     ]);
+    const ps = publicSettings(s);
+    const todayShifts = byDay(todays)[today] || {};
+    const days = byDay(rows);
+    const work = workDaysOf(month);
+    let absent = 0;
+    for (const d of work) for (const k of shiftsToCount(d, today, ps.shift)) if (!(days[d] && days[d][k])) absent++;
     res.set("Cache-Control", "no-store");
     res.status(200).json({
       success: true,
       month,
-      today: today ? row(today) : null,
-      settings: publicSettings(s),
-      days: rows.map(row),
-      workDays: workDaysOf(month),
+      settings: ps,
+      // 🌅 / 🌇 today
+      todayShifts: { morning: todayShifts.morning || null, afternoon: todayShifts.afternoon || null },
+      today: todayShifts[ps.shift] || null, // the running shift (older admin app)
+      // one entry per day for the calendar: { date, status, morning, afternoon }
+      days: Object.entries(days).map(([date, d]) => ({ date, status: dayStatus(d), morning: d.morning || null, afternoon: d.afternoon || null })),
+      workDays: work,
       present: rows.filter((r) => r.status === "Present").length,
       late: rows.filter((r) => r.status === "Late").length,
+      absent, // shifts not marked (counted per shift)
     });
   } catch (e) {
     console.error("Staff attendance me error:", e);
@@ -168,31 +259,43 @@ const teamMonth = async (req, res) => {
     ]);
     const work = workDaysOf(month);
     const today = dateKey();
-    const byUser = new Map();
+    const nowShift = shiftAt(new Date());
+    const rowsBy = new Map();
     for (const r of rows) {
       const k = String(r.userId);
-      if (!byUser.has(k)) byUser.set(k, {});
-      byUser.get(k)[r.date] = { status: r.status, time: row(r).time, lateByMinutes: r.lateByMinutes || 0 };
+      if (!rowsBy.has(k)) rowsBy.set(k, []);
+      rowsBy.get(k).push(r);
     }
     const people = staff
       .map((x) => {
-        const days = byUser.get(String(x._id)) || {};
-        const present = Object.values(days).filter((d) => d.status === "Present").length;
-        const late = Object.values(days).filter((d) => d.status === "Late").length;
-        // today is not "absent" yet — the day is still running
-        const absent = work.filter((k) => !days[k] && k !== today).length;
+        const mine = rowsBy.get(String(x._id)) || [];
+        const d = byDay(mine);
+        const present = mine.filter((r) => r.status === "Present").length;
+        const late = mine.filter((r) => r.status === "Late").length;
+        let absent = 0;
+        for (const day of work) for (const k of shiftsToCount(day, today, nowShift)) if (!(d[day] && d[day][k])) absent++;
         const counted = present + late + absent;
+        const days = {};
+        for (const [date, v] of Object.entries(d)) {
+          days[date] = {
+            status: dayStatus(v),
+            morning: v.morning || null,
+            afternoon: v.afternoon || null,
+            time: [v.morning && v.morning.time, v.afternoon && v.afternoon.time].filter(Boolean).join(" • "),
+            lateByMinutes: (v.morning ? v.morning.lateByMinutes : 0) + (v.afternoon ? v.afternoon.lateByMinutes : 0),
+          };
+        }
         return {
           userId: String(x._id),
           name: x.name || "Staff",
           role: x.role,
           roleName: ROLE_NAMES[x.role] || x.role,
-          present,
-          late,
-          absent,
+          present, // shifts on time
+          late, // shifts late
+          absent, // shifts not marked
           percent: counted ? Math.round(((present + late) / counted) * 100) : null,
           onTimePercent: counted ? Math.round((present / counted) * 100) : null,
-          lateMinutes: Object.values(days).reduce((n, d) => n + (d.lateByMinutes || 0), 0),
+          lateMinutes: mine.reduce((n, r) => n + (r.lateByMinutes || 0), 0),
           days,
         };
       })
@@ -203,6 +306,7 @@ const teamMonth = async (req, res) => {
       month,
       today,
       workDays: work,
+      perShift: true,
       totals: {
         people: people.length,
         present: people.reduce((n, x) => n + x.present, 0),
@@ -217,7 +321,7 @@ const teamMonth = async (req, res) => {
   }
 };
 
-// GET /api/staff/attendance?date=DD-MM-YYYY   (owner / manager)
+// GET /api/staff/attendance?date=DD-MM-YYYY   (owner / manager) — both shifts of that day
 const team = async (req, res) => {
   try {
     const date = /^\d{2}-\d{2}-\d{4}$/.test(String(req.query.date || "")) ? String(req.query.date) : dateKey();
@@ -226,27 +330,47 @@ const team = async (req, res) => {
       StaffAttendance.find({ date }).lean(),
       settings(),
     ]);
-    const byUser = new Map(rows.map((r) => [String(r.userId), r]));
+    const ps = publicSettings(s);
+    // the shift the summary is about: today → the running one; another day → afternoon (whole day done)
+    const focus = date === dateKey() ? ps.shift : "afternoon";
+    const rowsBy = new Map();
+    for (const r of rows) {
+      const k = String(r.userId);
+      if (!rowsBy.has(k)) rowsBy.set(k, []);
+      rowsBy.get(k).push(r);
+    }
     const people = staff
       .map((x) => {
-        const r = byUser.get(String(x._id));
+        const d = byDay(rowsBy.get(String(x._id)) || [])[date] || {};
+        const m = d.morning || null;
+        const a = d.afternoon || null;
+        const cur = focus === "morning" ? m : a;
         return {
           userId: String(x._id),
           name: x.name || "Staff",
           role: x.role,
           roleName: ROLE_NAMES[x.role] || x.role,
-          ...(r ? row(r) : { status: "Absent", time: "", lateByMinutes: 0 }),
+          morning: m ? { status: m.status, time: m.time, lateByMinutes: m.lateByMinutes } : { status: "Absent", time: "", lateByMinutes: 0 },
+          afternoon: a ? { status: a.status, time: a.time, lateByMinutes: a.lateByMinutes } : { status: "Absent", time: "", lateByMinutes: 0 },
+          // older admin app: one status = the shift in focus
+          ...(cur ? { status: cur.status, time: cur.time, lateByMinutes: cur.lateByMinutes } : { status: "Absent", time: "", lateByMinutes: 0 }),
         };
       })
       .sort((a, b) => ["Absent", "Late", "Present"].indexOf(a.status) - ["Absent", "Late", "Present"].indexOf(b.status) || a.name.localeCompare(b.name));
+    const count = (k, st) => people.filter((x) => x[k].status === st).length;
     res.set("Cache-Control", "no-store");
     res.status(200).json({
       success: true,
       date,
-      settings: publicSettings(s),
+      settings: ps,
+      shift: focus,
       present: people.filter((x) => x.status === "Present").length,
       late: people.filter((x) => x.status === "Late").length,
       absent: people.filter((x) => x.status === "Absent").length,
+      shifts: {
+        morning: { present: count("morning", "Present"), late: count("morning", "Late"), absent: count("morning", "Absent") },
+        afternoon: { present: count("afternoon", "Present"), late: count("afternoon", "Late"), absent: count("afternoon", "Absent") },
+      },
       people,
     });
   } catch (e) {
@@ -255,22 +379,40 @@ const team = async (req, res) => {
   }
 };
 
-// PUT /api/staff/attendance/settings { startTime, graceMinutes }   (owner / manager)
+// PUT /api/staff/attendance/settings { morningStart, afternoonStart, graceMinutes }   (owner / manager)
 const saveSettings = async (req, res) => {
   try {
     if (!req.user || !ADMIN_ROLES.includes(req.user.role)) return res.status(403).json({ message: "Only the owner or a manager can change this." });
     const cur = await settings();
-    const startTime = req.body.startTime !== undefined ? cleanTime(req.body.startTime) : cur.startTime;
-    if (!startTime) return res.status(400).json({ message: "Office start time looks wrong (example 09:30)." });
-    const g = req.body.graceMinutes !== undefined ? Number(req.body.graceMinutes) : cur.graceMinutes;
+    const b = req.body || {};
+    const mIn = b.morningStart !== undefined ? b.morningStart : b.startTime; // older app sent startTime
+    const morningStart = mIn !== undefined ? cleanTime(mIn) : cur.morningStart;
+    const afternoonStart = b.afternoonStart !== undefined ? cleanTime(b.afternoonStart) : cur.afternoonStart;
+    if (!morningStart || toMinutes(morningStart) >= toMinutes(DEFAULTS.splitAt))
+      return res.status(400).json({ message: "Morning time must be before 12:00 noon (example 05:30)." });
+    if (!afternoonStart || toMinutes(afternoonStart) < toMinutes(DEFAULTS.splitAt))
+      return res.status(400).json({ message: "Afternoon time must be after 12:00 noon (example 15:30)." });
+    const g = b.graceMinutes !== undefined ? Number(b.graceMinutes) : cur.graceMinutes;
     if (!Number.isFinite(g) || g < 0 || g > 120) return res.status(400).json({ message: "On-time minutes must be 0 – 120." });
-    const value = { startTime, graceMinutes: Math.round(g) };
+    const value = { morningStart, afternoonStart, graceMinutes: Math.round(g) };
     await AppConfig.findOneAndUpdate({ key: KEY }, { $set: { value, updatedByName: req.user.name || "" } }, { upsert: true });
-    res.status(200).json({ success: true, message: `Office starts ${label(startTime)} • on time until ${publicSettings(value).onTimeUntil}`, settings: publicSettings(value) });
+    const ps = publicSettings({ ...value, splitAt: DEFAULTS.splitAt });
+    res.status(200).json({
+      success: true,
+      message: `Morning by ${ps.morningUntil} • Afternoon by ${ps.afternoonUntil}`,
+      settings: ps,
+    });
   } catch (e) {
     console.error("Staff attendance settings error:", e);
     res.status(500).json({ message: "Server Error" });
   }
 };
 
-module.exports = { markMine, mine, team, teamMonth, saveSettings, _internal: { cleanTime, statusAt, label, publicSettings } };
+module.exports = {
+  markMine,
+  mine,
+  team,
+  teamMonth,
+  saveSettings,
+  _internal: { cleanTime, statusAt, label, publicSettings, shiftAt, dayStatus, shiftsToCount },
+};

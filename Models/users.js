@@ -34,6 +34,24 @@ const userSchema = new mongoose.Schema(
     // normal mode, modeTempUntil = when it goes back by itself. Both empty = normal.
     modeBase: { type: String, enum: ["", "online", "offline"], default: "" },
     modeTempUntil: { type: Date, default: null },
+    // 👤 ONE-BY-ONE (1:1) student: private online class with one trainer at his own time
+    //    (materials, tests, attendance = same as his stage). See utils/oneToOne.js
+    oneToOne: {
+      on: { type: Boolean, default: false },
+      language: { type: String, enum: ["English", "Hindi"], default: "English" },
+      trainerId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+      trainerName: { type: String, default: "" },
+      start: { type: String, default: "" }, // "05:30"
+      end: { type: String, default: "" }, // "07:00"
+    },
+    // 🔁 TRAINER WITH TWO SHIFTS (same stage): before 12:00 noon in `morning` mode,
+    // after 12:00 in the other mode. The server switches mode + section by itself
+    // (utils/trainerShift.js). section = online stream letter (A=E1, B=E2, C=E3 …).
+    twoShift: {
+      on: { type: Boolean, default: false },
+      morning: { type: String, enum: ["online", "offline"], default: "online" },
+      section: { type: String, default: "" },
+    },
     // 🚪 Dropout: admin marked that the student stopped coming (live class off, study material stays open)
     isDropout: { type: Boolean, default: false },
     // 🖼 profile photo (Cloudinary)
@@ -138,5 +156,6 @@ userSchema.index({ feePaymentStatus: 1 });
 userSchema.index({ role: 1, onlineSection: 1 });
 userSchema.index({ role: 1, batchTime: 1 });
 userSchema.index({ modeTempUntil: 1 }, { sparse: true });
+userSchema.index({ "oneToOne.trainerId": 1 }, { sparse: true }); // 👤 a 1:1 trainer's students
 
 module.exports = mongoose.model("User", userSchema);

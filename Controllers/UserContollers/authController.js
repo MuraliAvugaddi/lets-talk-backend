@@ -78,6 +78,8 @@ const toPublicUser = (user) => ({
   feeStatus: user.feeStatus,
   modeBase: user.modeBase || "",
   modeTempUntil: user.modeTempUntil || null,
+  twoShift: user.twoShift && user.twoShift.on ? user.twoShift : { on: false }, // 🔁 trainer two shifts
+  oneToOne: user.oneToOne && user.oneToOne.on ? user.oneToOne : { on: false }, // 👤 1:1 student (trainer + time)
 });
 
 // Only admins should see "student_update" events, not all 2,000 phones
@@ -228,13 +230,22 @@ const registerUser = async (req, res) => {
       countryCode: intl ? intl.cc : "91",
       phoneNational: intl ? intl.number : phone,
       password: hashedPassword,
-      mode: isClubSection(teacherSection) && requestedRole === "teacher" ? "online" : normMode(mode) || "online",
+      mode:
+        (isClubSection(teacherSection) || require("../../utils/oneToOne").isOneSection(teacherSection)) && requestedRole === "teacher"
+          ? "online"
+          : normMode(mode) || "online",
       onlineSection: normSection(onlineSection || "A"),
       language: normLanguage(language) || "English",
       role: requestedRole,
       teacherStage: normStage(teacherStage) || "stage1",
       teacherSection:
-        requestedRole === "student" ? "None" : isClubSection(teacherSection) ? CLUB_SECTION : normSection(teacherSection),
+        requestedRole === "student"
+          ? "None"
+          : isClubSection(teacherSection)
+            ? CLUB_SECTION
+            : require("../../utils/oneToOne").isOneSection(teacherSection)
+              ? require("../../utils/oneToOne").ONE_SECTION // 👤 1:1 trainer
+              : normSection(teacherSection),
       batchTime: requestedRole === "student" ? normBatch(batchTime) || "" : "",
       englishAccess: emptyAccessMap(),
       hindiAccess: emptyAccessMap(),
@@ -245,6 +256,8 @@ const registerUser = async (req, res) => {
 
     notifyAdmins(req, "student_update", { userId: String(user._id), by: req.user && String(req.user._id) === String(user._id) ? "student" : "admin", user: toPublicUser(user) });
     notifyAdmins(req, "new_user_registered", { userId: user._id });
+    // 📝 the manager talked to this person before (admission) → link it to the new account
+    require("./admissionController").linkUser(user);
 
     res.status(201).json({
       success: true,

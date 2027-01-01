@@ -167,14 +167,43 @@ const updateStaff = async (req, res) => {
           // 🗣 club trainer: one club per language + stage, always online, no section
           staff.teacherSection = CLUB_SECTION;
           staff.mode = "online";
+        } else if (require("../../utils/oneToOne").isOneSection(req.body.teacherSection)) {
+          // 👤 1:1 trainer: online only, students of any stage at their own times
+          staff.teacherSection = require("../../utils/oneToOne").ONE_SECTION;
+          staff.mode = "online";
         } else {
           staff.teacherSection =
             staff.language === "English" && staff.mode === "online" ? normSection(req.body.teacherSection) : "None";
         }
       }
     }
+    // 🔁 two shifts (same stage): morning in one mode, afternoon in the other
+    //    body.twoShift = { on: true, morning: "online"|"offline", section: "C" }  (C = E3)
+    if (staff.role === "teacher" && req.body.twoShift !== undefined) {
+      const t = req.body.twoShift || {};
+      const on = t.on === true || t.on === "true";
+      if (on) {
+        if (staff.language !== "English") return res.status(400).json({ message: "Two shifts are for English trainers only (Hindi is online only)" });
+        if (isClubSection(staff.teacherSection)) return res.status(400).json({ message: "Club trainers can't have two shifts" });
+        if (require("../../utils/oneToOne").isOneTrainer(staff)) return res.status(400).json({ message: "1:1 trainers can't have two shifts" });
+        const section = normSection(t.section);
+        if (section === "None") return res.status(400).json({ message: "Pick the online stream (E1 – E5) for the online shift" });
+        staff.twoShift = { on: true, morning: t.morning === "offline" ? "offline" : "online", section };
+      } else {
+        staff.twoShift = { on: false, morning: "online", section: "" };
+      }
+    }
+    // switch to the right mode for NOW (afterwards the server switches at 12:00 noon / midnight)
+    if (staff.role === "teacher" && staff.twoShift && staff.twoShift.on) {
+      const w = require("../../utils/trainerShift").wanted(staff);
+      staff.mode = w.mode;
+      staff.teacherSection = w.section;
+    }
     await staff.save();
     if (staff.role === "teacher") require("../../utils/trainerAlerts").trainerAssigned(req, staff, classBefore);
+    if (staff.role === "teacher" && req.io) {
+      req.io.to(String(staff._id)).emit("shift_changed", { mode: staff.mode, section: staff.teacherSection });
+    }
     if (passwordChanged && req.io) {
       req.io.to(String(staff._id)).emit("force_logout", { message: "Your password was changed by the admin. Please log in again." });
     }

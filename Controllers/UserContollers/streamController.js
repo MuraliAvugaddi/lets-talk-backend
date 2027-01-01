@@ -214,6 +214,24 @@ const prepareCall = async (req, res) => {
     // 🗣 CLUB: one room per language + stage for every section / timing
     if (type === "club") return prepareClub(req, res, user, { language, stage, modes, isAdmin, rtc });
 
+    // 👤 ONE-BY-ONE (1:1): trainer + ONE student in their own room at the student's time
+    //    (when Sir's special class is ON, everyone — 1:1 too — goes to Sir's class below)
+    if (type === "class" && !isAdmin) {
+      const one = require("../../utils/oneToOne");
+      if (one.isOneTrainer(user) && !modes.assembly) return prepareOneToOne(req, res, user, rtc);
+      if (one.isOneStudent(user, language) && !modes.assembly) {
+        const callId = one.roomFor(language, user._id);
+        console.log(`🎧 student ${user.name || user._id} • 1:1 with ${user.oneToOne.trainerName} → ${callId}`);
+        return joinAsMember(
+          res,
+          user,
+          callId,
+          { oneToOne: true, trainerName: user.oneToOne.trainerName || "", slot: one.slotLabel(user.oneToOne) },
+          rtc
+        );
+      }
+    }
+
     // 🎙 SPECIAL CLASS ON → every student's normal "Join" (any language, stage, stream)
     //    and every trainer's "Start class" goes to Sir's class. Trainers join as listeners.
     //    One join = attendance for every stage the student has (join-online-class).
@@ -412,9 +430,13 @@ const prepareClub = async (req, res, user, { language, stage, modes, isAdmin, rt
     if (!staff) return res.status(200).json({ callId: "", started: false, club: true, message: msg });
   }
   if (!club.isClubStage(stage)) {
-    return res.status(400).json({ error: "Clubs are Stage 1 to Stage 5 only.", club: true });
+    return res.status(400).json({ error: "Clubs are Stage 1 to Stage 7 only.", club: true });
   }
-  const room = club.clubRoom(language, stage);
+  // 🗣 CLUB MERGE: this club meets in another club today
+  const clubMerge = require("./clubMergeController");
+  const eff = await clubMerge.effectiveClubStage(language, stage);
+  const joinMerged = req.body.joinMerged === true || req.body.joinMerged === "true";
+  let room = club.clubRoom(language, stage);
   if (staff) {
     if (!isAdmin) {
       const me = await User.findById(user._id).select("role language teacherStage teacherSection").lean();
@@ -426,6 +448,21 @@ const prepareClub = async (req, res, user, { language, stage, modes, isAdmin, rt
       }
       if (!club.inClubHours()) {
         return res.status(409).json({ error: `The club can be started only in club hours: ${club.hoursText()}.`, outsideHours: true });
+      }
+      // my club is merged into another club → join that one to help (or unmerge: "I'm back")
+      if (eff.mergedInto) {
+        const into = club.clubLabel(language, eff.mergedInto);
+        if (!joinMerged) {
+          return res.status(409).json({
+            error: `Your club is merged into ${into} today — your members are there. Join that club to help, or ask the manager to unmerge (Stream Merge → Clubs).`,
+            merged: true,
+            canJoinMerged: true,
+            mergedInto: into,
+            mergeId: eff.mergeId,
+            club: true,
+          });
+        }
+        room = club.clubRoom(language, eff.mergedInto);
       }
     }
     console.log(`🗣 CLUB TRAINER ${user.name || user._id} • ${club.clubLabel(language, stage)} → ${room}`);
@@ -448,10 +485,65 @@ const prepareClub = async (req, res, user, { language, stage, modes, isAdmin, rt
       noAccess: !own,
     });
   }
+  if (eff.mergedInto) {
+    // club attendance stays in the student's OWN club (the app sends its own stage)
+    return joinAsMember(
+      res,
+      user,
+      club.clubRoom(language, eff.mergedInto),
+      { club: true, mergedInto: club.clubLabel(language, eff.mergedInto), ownStage: stage, stage: eff.mergedInto },
+      rtc
+    );
+  }
   return joinAsMember(res, user, room, { club: true }, rtc);
 };
 
 // Trainer / admin starts (or returns to) a call
+// 👤 1:1 trainer taps "Start class": the student whose time it is now
+//    (or body.studentId from the trainer app's list) → their private room
+const prepareOneToOne = async (req, res, user, rtc) => {
+  const one = require("../../utils/oneToOne");
+  const students = await User.find({ role: "student", "oneToOne.on": true, "oneToOne.trainerId": user._id })
+    .select("name oneToOne englishAccess hindiAccess")
+    .lean();
+  if (!students.length) {
+    return res.status(409).json({ error: "No 1:1 students are given to you yet. Ask the manager.", oneToOne: true });
+  }
+  const picked = one.pickNow(students);
+  const wanted = req.body.studentId ? students.find((s) => String(s._id) === String(req.body.studentId)) : null;
+  const s = wanted || picked.now;
+  if (!s) {
+    const n = picked.next;
+    return res.status(409).json({
+      error: n
+        ? `No 1:1 class right now. Next: ${n.name} at ${one.slotLabel(n.oneToOne)}.`
+        : "All your 1:1 classes are over for today.",
+      oneToOne: true,
+    });
+  }
+  const language = s.oneToOne.language;
+  const callId = one.roomFor(language, s._id);
+  console.log(`🎧 TRAINER ${user.name || user._id} • 1:1 with ${s.name} (${one.slotLabel(s.oneToOne)}) → ${callId}`);
+  const ok = await hostCall(
+    res,
+    user,
+    callId,
+    { oneToOne: true, student: { _id: String(s._id), name: s.name }, slot: one.slotLabel(s.oneToOne) },
+    rtc
+  );
+  if (ok && req.io) {
+    req.io.to("admin_room").emit("live_rooms_changed", { room: callId, live: true, at: Date.now() });
+    req.io.to(String(s._id)).emit("class_started", {
+      language,
+      stage: one.studentStage(s, language),
+      section: "",
+      callId,
+      oneToOne: true,
+      at: Date.now(),
+    });
+  }
+};
+
 const hostCall = async (res, user, callId, extra = {}, rtc = "stream") => {
   if (rtc === "livekit") {
     try {
@@ -560,9 +652,128 @@ const forgetAssembly = () => {
   for (const k of callState.keys()) if (k.startsWith("assembly_")) callState.delete(k);
 };
 
+// =====================================================
+// ▶ MANAGER STARTS A CLASS (trainer not there yet)
+//   POST /api/rtc/admin-start { language, stage, section }   (admin / manager)
+//   → opens TODAY's room of that class (the SAME id the trainer and students use)
+//   → students waiting on "your trainer has not started" join at once
+//   → when the trainer taps Start later, the room is already live → he joins the
+//     SAME class as co-host (nothing is reset) — manager and trainer both inside
+//   Merges are followed (Stream E2 merged into E1 → E1's room).
+// =====================================================
+const adminStart = async (req, res) => {
+  try {
+    if (lk.provider() !== "livekit" || !lk.isConfigured()) {
+      return res.status(503).json({ error: "Audio classes are not set up yet" });
+    }
+    // 👤 1:1 class: open that student's own room (the 1:1 trainer joins the same room later)
+    if (req.body.oneStudentId) {
+      const one = require("../../utils/oneToOne");
+      if (!isValidId(req.body.oneStudentId)) return res.status(400).json({ error: "Pick the 1:1 student" });
+      const s = await User.findOne({ _id: req.body.oneStudentId, role: "student", "oneToOne.on": true })
+        .select("name oneToOne englishAccess hindiAccess")
+        .lean();
+      if (!s) return res.status(404).json({ error: "This student has no 1:1 class" });
+      const lang = s.oneToOne.language === "Hindi" ? "Hindi" : "English";
+      const callId = one.roomFor(lang, s._id);
+      let was = false;
+      try {
+        was = await lk.isRoomLive(callId);
+      } catch (_) {}
+      if (!was) await lk.openRoom(callId);
+      console.log(`▶ MANAGER ${req.user.name || req.user._id} started 1:1 ${s.name} → ${callId}${was ? " (was live)" : ""}`);
+      if (req.io) {
+        req.io.to("admin_room").emit("live_rooms_changed", { room: callId, live: true, at: Date.now() });
+        req.io.emit("class_started", { language: lang, oneToOne: true, studentId: String(s._id), callId, byManager: req.user.name || "", at: Date.now() });
+      }
+      return res.status(200).json({
+        room: callId,
+        already: was,
+        kind: "one",
+        language: lang,
+        stage: one.studentStage(s, lang),
+        section: "",
+        studentName: s.name,
+        trainerName: s.oneToOne.trainerName || "",
+        slot: one.slotLabel(s.oneToOne),
+        message: was ? "This 1:1 class is already running — joining it" : `1:1 class started ✅ ${s.name} can join now`,
+      });
+    }
+    const language = normLanguage(req.body.language) || "English";
+    const stage = normStage(req.body.stage);
+    if (!stage) return res.status(400).json({ error: "Pick the stage" });
+    // 🗣 speaking club: open today's club room (follows club merge); the club trainer joins it later
+    if (req.body.type === "club") {
+      if (!club.isClubStage(stage)) return res.status(400).json({ error: "Clubs are Stage 1 to Stage 7 only." });
+      const eff = await require("./clubMergeController").effectiveClubStage(language, stage);
+      const clubStage = eff.mergedInto || stage;
+      const room = club.clubRoom(language, clubStage);
+      let was = false;
+      try {
+        was = await lk.isRoomLive(room);
+      } catch (_) {}
+      if (!was) await lk.openRoom(room);
+      console.log(`▶ MANAGER ${req.user.name || req.user._id} started ${club.clubLabel(language, clubStage)} → ${room}${was ? " (was live)" : ""}`);
+      if (req.io) {
+        req.io.to("admin_room").emit("live_rooms_changed", { room, live: true, at: Date.now() });
+        req.io.emit("club_live", { language, stage: clubStage, room, byManager: req.user.name || "", at: Date.now() });
+      }
+      return res.status(200).json({
+        room,
+        already: was,
+        kind: "club",
+        language,
+        stage: clubStage,
+        section: "club",
+        mergedFrom: eff.mergedInto ? stage : "",
+        message: was
+          ? "This club is already running — joining it"
+          : `Club started ✅ ${club.clubLabel(language, clubStage)}${eff.mergedInto ? ` (Stage ${stage.replace("stage", "")} is merged here)` : ""} — members can join now`,
+      });
+    }
+    let callStage = stage;
+    let section = "";
+    if (language === "English") {
+      const sec = String(req.body.section || "").trim().toUpperCase();
+      if (!["A", "B", "C", "D", "E"].includes(sec)) return res.status(400).json({ error: "Pick the stream (E1 – E5)" });
+      const effStage = await effectiveEnglishStage(stage, "online");
+      if (effStage.mergedInto && !effStage.hostSection) callStage = effStage.stage;
+      const eff = await effectiveSection(callStage, sec);
+      section = eff.section || sec;
+    } else {
+      const eff = await effectiveHindiStage(stage);
+      if (eff.mergedInto) callStage = eff.stage;
+    }
+    const callId = buildCallId({ language, stage: callStage, section, type: "class" });
+    let already = false;
+    try {
+      already = await lk.isRoomLive(callId);
+    } catch (_) {}
+    if (!already) await lk.openRoom(callId);
+    console.log(`▶ MANAGER ${req.user.name || req.user._id} started ${language} ${callStage}${section ? " " + section : ""} → ${callId}${already ? " (was live)" : ""}`);
+    if (req.io) {
+      req.io.to("admin_room").emit("live_rooms_changed", { room: callId, live: true, at: Date.now() });
+      // students waiting on "trainer has not started" join now
+      req.io.emit("class_started", { language, stage: callStage, section, callId, byManager: req.user.name || "", at: Date.now() });
+    }
+    res.status(200).json({
+      room: callId,
+      already,
+      language,
+      stage: callStage,
+      section,
+      message: already ? "This class is already running — joining it" : "Class started ✅ Students can join now",
+    });
+  } catch (e) {
+    console.error("admin start:", e);
+    res.status(502).json({ error: (e && e.message) || "Could not start the class" });
+  }
+};
+
 module.exports = {
   getStreamToken,
   prepareCall,
+  adminStart,
   forgetAssembly,
   _internal: { buildCallId, buildOfflineCallId, buildAssemblyCallId, assemblyLive, callState, readCallState },
 };

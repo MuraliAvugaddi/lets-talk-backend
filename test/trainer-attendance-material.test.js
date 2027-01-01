@@ -64,14 +64,34 @@ test("trainer attendance: ranges", () => {
 
 const { _internal: staff } = require("../Controllers/UserContollers/staffAttendanceController");
 
-test("staff attendance: on time = Present, after grace = Late", () => {
-  const s = { startTime: "09:30", graceMinutes: 10 };
-  const at = (hh, mm) => new Date(`2026-12-27T${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:00+05:30`);
-  assert.deepStrictEqual(staff.statusAt(at(9, 20), s), { status: "Present", lateByMinutes: 0 });
-  assert.deepStrictEqual(staff.statusAt(at(9, 40), s), { status: "Present", lateByMinutes: 0 });
-  assert.deepStrictEqual(staff.statusAt(at(9, 55), s), { status: "Late", lateByMinutes: 25 });
+test("staff attendance: two shifts — morning by 5:30 AM, afternoon by 3:30 PM, after = Late", () => {
+  const s = { morningStart: "05:30", afternoonStart: "15:30", graceMinutes: 0, splitAt: "12:00" };
+  const at = (h, m) => new Date(Date.UTC(2026, 11, 1, h, m) - 330 * 60000); // IST h:m
+  // 🌅 morning
+  assert.deepStrictEqual(staff.statusAt(at(5, 10), s), { shift: "morning", status: "Present", lateByMinutes: 0, startTime: "05:30" });
+  assert.deepStrictEqual(staff.statusAt(at(5, 30), s), { shift: "morning", status: "Present", lateByMinutes: 0, startTime: "05:30" });
+  assert.deepStrictEqual(staff.statusAt(at(5, 45), s), { shift: "morning", status: "Late", lateByMinutes: 15, startTime: "05:30" });
+  assert.deepStrictEqual(staff.statusAt(at(11, 59), s), { shift: "morning", status: "Late", lateByMinutes: 389, startTime: "05:30" });
+  // 🌇 afternoon (after 12:00 noon)
+  assert.deepStrictEqual(staff.statusAt(at(12, 0), s), { shift: "afternoon", status: "Present", lateByMinutes: 0, startTime: "15:30" });
+  assert.deepStrictEqual(staff.statusAt(at(15, 20), s), { shift: "afternoon", status: "Present", lateByMinutes: 0, startTime: "15:30" });
+  assert.deepStrictEqual(staff.statusAt(at(15, 49), s), { shift: "afternoon", status: "Late", lateByMinutes: 19, startTime: "15:30" });
+  // grace minutes still work if the owner sets them
+  assert.strictEqual(staff.statusAt(at(5, 35), { ...s, graceMinutes: 10 }).status, "Present");
   assert.strictEqual(staff.cleanTime("9:30 am"), "09:30");
   assert.strictEqual(staff.cleanTime("2:05 PM"), "14:05");
   assert.strictEqual(staff.cleanTime("25:00"), "");
-  assert.strictEqual(staff.publicSettings(s).onTimeUntil, "9:40 AM");
+  const ps = staff.publicSettings(s, at(6, 0));
+  assert.strictEqual(ps.morningUntil, "5:30 AM");
+  assert.strictEqual(ps.afternoonUntil, "3:30 PM");
+  assert.strictEqual(ps.shift, "morning");
+  assert.strictEqual(staff.publicSettings(s, at(14, 0)).shift, "afternoon");
+  // a day: both on time = Present, one late = Late, one missing = Partial
+  assert.strictEqual(staff.dayStatus({ morning: { status: "Present" }, afternoon: { status: "Present" } }), "Present");
+  assert.strictEqual(staff.dayStatus({ morning: { status: "Present" }, afternoon: { status: "Late" } }), "Late");
+  assert.strictEqual(staff.dayStatus({ morning: { status: "Present" } }), "Partial");
+  // today in the morning: nothing counted absent yet; in the afternoon: the morning counts
+  assert.deepStrictEqual(staff.shiftsToCount("01-12-2026", "01-12-2026", "morning"), []);
+  assert.deepStrictEqual(staff.shiftsToCount("01-12-2026", "01-12-2026", "afternoon"), ["morning"]);
+  assert.deepStrictEqual(staff.shiftsToCount("30-11-2026", "01-12-2026", "afternoon"), ["morning", "afternoon"]);
 });

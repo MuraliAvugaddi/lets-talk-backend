@@ -1,4 +1,4 @@
-// 🗣 Clubs: a trainer / admin gives a student access to a club (Stage 1–5);
+// 🗣 Clubs: a trainer / admin gives a student access to a club (Stage 1–7);
 // only those students see / join it (any section / timing / online + offline).
 // Club trainer opens the room in trainer hours, separate club attendance,
 // admin + trainer reports, and month-wise English Stage 5–7 materials.
@@ -76,10 +76,11 @@ const lean = (u) => User.findById(u._id).lean();
 
 test("club room names + 5 club stages", async () => {
   assert.match(club.clubRoom("English", "stage3"), /^club_english_stage3_\d{8}_c1$/);
-  assert.deepEqual(club.CLUB_STAGES, ["stage1", "stage2", "stage3", "stage4", "stage5"]);
-  assert.equal(club.isClubStage("stage5"), true);
-  assert.equal(club.isClubStage("stage6"), false);
-  assert.equal(club.isClubRoom("club_english_stage6_20261128_c1"), false);
+  assert.deepEqual(club.CLUB_STAGES, ["stage1", "stage2", "stage3", "stage4", "stage5", "stage6", "stage7"]);
+  assert.equal(club.isClubStage("stage7"), true);
+  assert.equal(club.isClubStage("stage8"), false);
+  assert.equal(club.isClubRoom("club_hindi_stage7_20261128_c1"), true);
+  assert.equal(club.isClubRoom("club_english_stage8_20261128_c1"), false);
   assert.equal(club.isClubTrainer(await lean(trainer)), true);
   assert.equal(club.isClubTrainer(await lean(classTrainer)), false);
 });
@@ -93,7 +94,7 @@ test("no access → the student does not see any club", async () => {
   assert.equal(p.body.noAccess, true);
 });
 
-test("trainer / admin give club access (stage 1–5, own language for trainers)", async () => {
+test("trainer / admin give club access (stage 1–7, own language for trainers)", async () => {
   // section trainer (English) → English Club Stage 3
   let r = await call(clubs.grantAccess, { user: await lean(classTrainer), body: { userId: String(s3a._id), language: "English", stage: "stage3" } });
   assert.equal(r.code, 200, JSON.stringify(r.body));
@@ -102,8 +103,8 @@ test("trainer / admin give club access (stage 1–5, own language for trainers)"
   // English trainer cannot give Hindi club access
   r = await call(clubs.grantAccess, { user: await lean(classTrainer), body: { userId: String(s3off._id), language: "Hindi", stage: "stage1" } });
   assert.equal(r.code, 403);
-  // only stage 1–5
-  r = await call(clubs.grantAccess, { user: await lean(admin), body: { userId: String(s3off._id), language: "English", stage: "stage6" } });
+  // only stage 1–7
+  r = await call(clubs.grantAccess, { user: await lean(admin), body: { userId: String(s3off._id), language: "English", stage: "stage8" } });
   assert.equal(r.code, 400);
   // admin: any language
   r = await call(clubs.grantAccess, { user: await lean(admin), body: { userId: String(s3off._id), language: "English", stage: "stage3" } });
@@ -289,7 +290,7 @@ test("trainer + admin reports (trainer never sees phone numbers)", async () => {
   assert.equal(r.body.rows[0].phone, "9100000002");
 
   r = await call(clubs.overview, { user: await lean(admin) });
-  assert.equal(r.body.clubs.length, 10); // 5 English + 5 Hindi
+  assert.equal(r.body.clubs.length, 14); // 7 English + 7 Hindi
   const e3 = r.body.clubs.find((c) => c.language === "English" && c.stage === "stage3");
   assert.equal(e3.members, 2);
   assert.equal(e3.live, true);

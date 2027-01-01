@@ -39,10 +39,19 @@ const mayJoin = async (user, room) => {
   if (isStaff(user)) return true;
   if (!ROOM_RE.test(room) || !room.includes(`_${todayTag()}_`)) return false;
 
+  // 👤 1:1 room: only THAT student (and staff, above)
+  const oneRoom = require("../../utils/oneToOne").parseRoom(room);
+  if (oneRoom) return String(user._id).toLowerCase() === oneRoom.studentId;
+
   // 🗣 club: only students given access to THIS club
   if (club.isClubRoom(room)) {
     const c = club.parseClubRoom(room);
-    return require("./clubController").mayJoinClub(user, c.language, c.stage);
+    const clubs = require("./clubController");
+    if (await clubs.mayJoinClub(user, c.language, c.stage)) return true;
+    // 🗣 club merge: members of a club merged into this one may join it
+    const guests = await require("./clubMergeController").clubGuestStagesOf(c.language, c.stage);
+    for (const g of guests) if (await clubs.mayJoinClub(user, c.language, g)) return true;
+    return false;
   }
   if (room.startsWith("assembly_")) return !liveBlockReason(user, "English", "stage1", { assembly: true }) && !!(await getModes()).assembly;
   // 🎓 finished stage / dropout → no live class (study material only)
@@ -246,6 +255,8 @@ const describeRoom = (name) => {
     return { language: m[1] === "hindi" ? "Hindi" : "English", stage: m[2], section: "", mode: "offline", kind: "class" };
   }
   if (name.startsWith("assembly_")) return { language: "", stage: "", section: "", mode: "online", kind: "special" };
+  const o = require("../../utils/oneToOne").parseRoom(name);
+  if (o) return { language: o.language, stage: "", section: "1:1", mode: "online", kind: "one", studentId: o.studentId };
   const c = club.parseClubRoom(name);
   if (c) return { language: c.language, stage: c.stage, section: "Club", mode: "online", kind: "club" };
   return { language: "", stage: "", section: "", mode: "", kind: "other" };
@@ -262,6 +273,24 @@ const liveRooms = async (req, res) => {
       .map((r) => ({ ...r, ...describeRoom(r.name) }))
       .filter((r) => r.kind !== "other")
       .sort((a, b) => (a.language + a.stage + a.section).localeCompare(b.language + b.stage + b.section));
+    // 👤 1:1 rooms: show "Ramesh with Raju • Stage 2"
+    const ones = list.filter((r) => r.kind === "one");
+    if (ones.length) {
+      const one = require("../../utils/oneToOne");
+      const people = await require("../../Models/users")
+        .find({ _id: { $in: ones.map((r) => r.studentId) } })
+        .select("name oneToOne englishAccess hindiAccess")
+        .lean();
+      for (const r of ones) {
+        const p = people.find((x) => String(x._id) === r.studentId);
+        if (!p) continue;
+        r.studentName = p.name;
+        r.trainerName = (p.oneToOne && p.oneToOne.trainerName) || "";
+        r.stage = one.studentStage(p, r.language);
+        r.slot = one.slotLabel(p.oneToOne);
+        // studentId stays: the admin "Start a class → 1:1" list marks the ones already LIVE
+      }
+    }
     res.status(200).json({ rooms: list });
   } catch (e) {
     fail(res, e, "Could not load live classes");

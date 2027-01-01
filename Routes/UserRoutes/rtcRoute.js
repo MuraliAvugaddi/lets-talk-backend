@@ -1,6 +1,6 @@
 const express = require("express");
 const router = express.Router();
-const { prepareCall } = require("../../Controllers/UserContollers/streamController");
+const { prepareCall, adminStart } = require("../../Controllers/UserContollers/streamController");
 const rtc = require("../../Controllers/UserContollers/rtcController");
 const { requireAuth } = require("../../middleware/authMiddleware");
 const { STAFF_ROLES } = require("../../utils/normalize");
@@ -19,6 +19,7 @@ router.post("/room-token", requireAuth(), rtc.roomToken);
 router.get("/live-rooms", requireAuth("admin", "manager"), rtc.liveRooms);
 router.post("/observe-token", requireAuth("admin", "manager"), rtc.observeToken);
 router.post("/observe-speak", requireAuth("admin", "manager"), rtc.observeSpeak); // 🎙 admin talks in the class
+router.post("/admin-start", requireAuth("admin", "manager"), adminStart); // ▶ manager starts a class (trainer not there yet)
 router.get("/room-check", requireAuth("admin", "manager"), rtc.roomCheck); // 🔍 who is sending sound
 
 // trainer / admin controls

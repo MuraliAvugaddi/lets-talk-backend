@@ -45,6 +45,9 @@ const dropoutSchema = new mongoose.Schema(
     status: { type: String, enum: ["dropped", "rejoined"], default: "dropped", index: true },
     droppedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     droppedByName: { type: String, default: "" },
+    // 👨‍🏫 the trainer of the class the student stopped (saved at dropout time)
+    trainerId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    trainerName: { type: String, default: "" },
     rejoinedAt: { type: Date, default: null },
     rejoinedByName: { type: String, default: "" },
 

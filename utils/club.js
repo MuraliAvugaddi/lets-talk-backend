@@ -1,10 +1,10 @@
 // =====================================================
-// 🗣 CLUBS — extra practice rooms, 5 per language (10 in total)
+// 🗣 CLUBS — extra practice rooms, 7 per language (14 in total)
 //
-//   English Club Stage 1 … 5, Hindi Club Stage 1 … 5
+//   English Club Stage 1 … 7, Hindi Club Stage 1 … 7
 //   • ONLY students who were GIVEN ACCESS see / join a club. A trainer or the
 //     admin / manager gives access ("this student needs more practice") and
-//     picks the club stage (1–5). The student gets a notification.
+//     picks the club stage (1–7). The student gets a notification.
 //     Without access the student does not even see the club.
 //   • Online + offline students of every section / timing can be in one club
 //   • One club trainer per club (a trainer account with Section = "Club")
@@ -22,7 +22,7 @@ const { dateKey, istMinutesOfDay, parseClockToMinutes } = require("./time");
 const { normLanguage, normStage } = require("./normalize");
 
 const CLUB_SECTION = "Club";
-const CLUB_STAGES = ["stage1", "stage2", "stage3", "stage4", "stage5"];
+const CLUB_STAGES = ["stage1", "stage2", "stage3", "stage4", "stage5", "stage6", "stage7"];
 const isClubStage = (stage) => CLUB_STAGES.includes(normStage(stage));
 
 const isClubSection = (v) => String(v || "").trim().toLowerCase() === "club";
@@ -65,9 +65,9 @@ const clubRoom = (language, stage, date = new Date()) => {
   const st = normStage(stage) || "stage1";
   return `club_${lang.toLowerCase()}_${st}_${tag(date)}_c1`;
 };
-const isClubRoom = (room) => /^club_(english|hindi)_stage[1-5]_\d{8}_c\d+$/.test(String(room || ""));
+const isClubRoom = (room) => /^club_(english|hindi)_stage[1-7]_\d{8}_c\d+$/.test(String(room || ""));
 const parseClubRoom = (room) => {
-  const m = String(room || "").match(/^club_(english|hindi)_(stage[1-5])_(\d{8})_c\d+$/);
+  const m = String(room || "").match(/^club_(english|hindi)_(stage[1-7])_(\d{8})_c\d+$/);
   return m ? { language: m[1] === "hindi" ? "Hindi" : "English", stage: m[2], day: m[3] } : null;
 };
 const clubLabel = (language, stage) =>

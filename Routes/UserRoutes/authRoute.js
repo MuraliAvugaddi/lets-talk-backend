@@ -171,6 +171,41 @@ router.get("/admin/material-access/preview", requireAuth(...ADMIN), materialAcce
 router.post("/admin/material-access/open-earlier", requireAuth(...ADMIN), materialAccess.openEarlier);
 router.post("/admin/material-access/set", requireAuth(...ADMIN), materialAccess.setStage); // one stage ON / OFF
 // 🗂️ office staff (owner / manager / accountant / quality) mark their own attendance — no location
+// 📝 admissions (people who called / came to ask) + 📜 student journey
+const admission = require("../../Controllers/UserContollers/admissionController");
+router.get("/admin/admissions/report", requireAuth(...ADMIN), admission.report);
+router.get("/admin/admissions/check", requireAuth(...ADMIN), admission.check); // 🔍 phone already a student?
+router.get("/admin/admissions", requireAuth(...ADMIN), admission.list);
+router.post("/admin/admissions", requireAuth(...ADMIN), admission.create);
+router.put("/admin/admissions/:id", requireAuth(...ADMIN), admission.update);
+router.post("/admin/admissions/:id/note", requireAuth(...ADMIN), admission.addNote);
+router.delete("/admin/admissions/:id", requireAuth(...ADMIN), admission.remove);
+router.get("/admin/students/:id/journey", requireAuth(...ADMIN), admission.journey);
+
+// 👤 one-by-one (1:1) classes
+const oneToOne = require("../../Controllers/UserContollers/oneToOneController");
+router.get("/admin/one-to-one", requireAuth(...ADMIN), oneToOne.overview);
+router.get("/admin/one-to-one/search", requireAuth(...ADMIN), oneToOne.search);
+router.put("/admin/one-to-one/student/:id", requireAuth(...ADMIN), oneToOne.assign);
+router.delete("/admin/one-to-one/student/:id", requireAuth(...ADMIN), oneToOne.unassign);
+router.get("/trainer/one-to-one", requireAuth("teacher"), oneToOne.mine);
+
+// 🕐 trainer permissions (hours out) + 🌴 leaves
+const leave = require("../../Controllers/UserContollers/trainerLeaveController");
+router.post("/trainer/permissions", requireAuth("teacher"), leave.requestPermission);
+router.get("/trainer/permissions", requireAuth("teacher"), leave.mine);
+router.post("/trainer/permissions/:id/cancel", requireAuth("teacher"), leave.cancelMine);
+router.get("/admin/permissions/live", requireAuth(...ADMIN), leave.live);
+router.get("/admin/permissions/report", requireAuth(...ADMIN), leave.report);
+router.get("/admin/permissions/trainer/:id", requireAuth(...ADMIN), leave.trainerRange); // 🧑‍🏫 one trainer, 1–12 months
+router.post("/admin/permissions/give", requireAuth(...ADMIN), leave.give);
+router.post("/admin/permissions/:id/approve", requireAuth(...ADMIN), leave.approve);
+router.post("/admin/permissions/:id/reject", requireAuth(...ADMIN), leave.reject);
+router.post("/admin/permissions/:id/out", requireAuth(...ADMIN), leave.markOut);
+router.post("/admin/permissions/:id/back", requireAuth(...ADMIN), leave.markBack);
+router.delete("/admin/permissions/:id", requireAuth(...ADMIN), leave.remove);
+router.post("/admin/leaves", requireAuth(...ADMIN), leave.addLeave);
+
 const staffAtt = require("../../Controllers/UserContollers/staffAttendanceController");
 router.post("/staff/attendance/mark", requireAuth(...ADMIN, "accountant", "quality"), staffAtt.markMine);
 router.get("/staff/attendance/me", requireAuth(...ADMIN, "accountant", "quality"), staffAtt.mine);

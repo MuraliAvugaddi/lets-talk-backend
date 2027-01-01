@@ -131,10 +131,10 @@ router.put("/user/batch-time", requireAuth("student"), updateMyBatchTime);
 //        USERS (admin)
 // ==============================
 router.get("/users", requireAuth(...ADMIN), getAllUsers);
-router.get("/admin/all-students", auth(...ADMIN), getAllUsers);
+router.get("/admin/all-students", auth(...ADMIN, "accountant"), getAllUsers); // 💰 accountant: fee lists
 router.get("/admin/student/:id", auth(...ADMIN), getStudentById); // one student (live Student Control screen)
 router.put("/update-access", requireAuth(...ADMIN), updateUserAccess);
-router.put("/admin/update-student-status", requireAuth(...ADMIN), updateStudentStatus);
+router.put("/admin/update-student-status", requireAuth(...ADMIN, "accountant"), updateStudentStatus); // 💰 accountant: fee status only
 // 🔁 online ↔ offline for 1 day / 2 days / 1 week / permanent
 router.post("/admin/change-mode", requireAuth(...ADMIN), changeMode);
 router.post("/admin/change-mode/end", requireAuth(...ADMIN), endTempMode);
@@ -148,6 +148,69 @@ router.get("/admin/dropout", requireAuth(...ADMIN), dropoutDetail);
 // 🎓 promote: old stage → finished (material only), next stage → current (live class)
 router.get("/admin/promote/candidates", requireAuth(...ADMIN), promoteCandidates);
 router.post("/admin/promote", requireAuth(...ADMIN), promoteStudents);
+// 📝 trainer → "Promote / Stay back / Dropout / Need to talk" → admin approves (stream chosen by admin)
+const promoReq = require("../../Controllers/UserContollers/promotionRequestController");
+router.get("/trainer/promotions/students", requireAuth("teacher"), promoReq.myStudents);
+router.post("/trainer/promotions", requireAuth("teacher"), promoReq.submit);
+router.get("/admin/promotion-requests", requireAuth(...ADMIN), promoReq.listRequests);
+router.get("/admin/promotion-requests/stream-load", requireAuth(...ADMIN), promoReq.streamLoad);
+router.post("/admin/promotion-requests/decide", requireAuth(...ADMIN), promoReq.decide);
+router.post("/admin/promotion-requests/note", requireAuth(...ADMIN), promoReq.addNote);
+// 🎓 course completed: list + Student Control button
+const courseDone = require("../../Controllers/UserContollers/courseCompletedController");
+router.get("/admin/course-completed", requireAuth(...ADMIN), courseDone.listCompleted);
+router.post("/admin/course-complete", requireAuth(...ADMIN), courseDone.markCompleted);
+// 📉 trainer-wise student attendance (present / absent % per trainer class) + push to trainer
+const trainerAtt = require("../../Controllers/UserContollers/trainerAttendanceController");
+router.get("/admin/trainer-attendance", requireAuth(...ADMIN), trainerAtt.overview);
+router.post("/admin/trainer-attendance/notify", requireAuth(...ADMIN), trainerAtt.notifyTrainer);
+router.get("/admin/trainer-attendance/:trainerId", requireAuth(...ADMIN), trainerAtt.trainerDetail);
+// 📚 open Stage 1 … (current − 1) study material for old students
+const materialAccess = require("../../Controllers/UserContollers/materialAccessController");
+router.get("/admin/material-access/preview", requireAuth(...ADMIN), materialAccess.preview);
+router.post("/admin/material-access/open-earlier", requireAuth(...ADMIN), materialAccess.openEarlier);
+router.post("/admin/material-access/set", requireAuth(...ADMIN), materialAccess.setStage); // one stage ON / OFF
+// 🗂️ office staff (owner / manager / accountant / quality) mark their own attendance — no location
+// 📝 admissions (people who called / came to ask) + 📜 student journey
+const admission = require("../../Controllers/UserContollers/admissionController");
+router.get("/admin/admissions/report", requireAuth(...ADMIN), admission.report);
+router.get("/admin/admissions/check", requireAuth(...ADMIN), admission.check); // 🔍 phone already a student?
+router.get("/admin/admissions", requireAuth(...ADMIN), admission.list);
+router.post("/admin/admissions", requireAuth(...ADMIN), admission.create);
+router.put("/admin/admissions/:id", requireAuth(...ADMIN), admission.update);
+router.post("/admin/admissions/:id/note", requireAuth(...ADMIN), admission.addNote);
+router.delete("/admin/admissions/:id", requireAuth(...ADMIN), admission.remove);
+router.get("/admin/students/:id/journey", requireAuth(...ADMIN), admission.journey);
+
+// 👤 one-by-one (1:1) classes
+const oneToOne = require("../../Controllers/UserContollers/oneToOneController");
+router.get("/admin/one-to-one", requireAuth(...ADMIN), oneToOne.overview);
+router.get("/admin/one-to-one/search", requireAuth(...ADMIN), oneToOne.search);
+router.put("/admin/one-to-one/student/:id", requireAuth(...ADMIN), oneToOne.assign);
+router.delete("/admin/one-to-one/student/:id", requireAuth(...ADMIN), oneToOne.unassign);
+router.get("/trainer/one-to-one", requireAuth("teacher"), oneToOne.mine);
+
+// 🕐 trainer permissions (hours out) + 🌴 leaves
+const leave = require("../../Controllers/UserContollers/trainerLeaveController");
+router.post("/trainer/permissions", requireAuth("teacher"), leave.requestPermission);
+router.get("/trainer/permissions", requireAuth("teacher"), leave.mine);
+router.post("/trainer/permissions/:id/cancel", requireAuth("teacher"), leave.cancelMine);
+router.get("/admin/permissions/live", requireAuth(...ADMIN), leave.live);
+router.get("/admin/permissions/report", requireAuth(...ADMIN), leave.report);
+router.post("/admin/permissions/give", requireAuth(...ADMIN), leave.give);
+router.post("/admin/permissions/:id/approve", requireAuth(...ADMIN), leave.approve);
+router.post("/admin/permissions/:id/reject", requireAuth(...ADMIN), leave.reject);
+router.post("/admin/permissions/:id/out", requireAuth(...ADMIN), leave.markOut);
+router.post("/admin/permissions/:id/back", requireAuth(...ADMIN), leave.markBack);
+router.delete("/admin/permissions/:id", requireAuth(...ADMIN), leave.remove);
+router.post("/admin/leaves", requireAuth(...ADMIN), leave.addLeave);
+
+const staffAtt = require("../../Controllers/UserContollers/staffAttendanceController");
+router.post("/staff/attendance/mark", requireAuth(...ADMIN, "accountant", "quality"), staffAtt.markMine);
+router.get("/staff/attendance/me", requireAuth(...ADMIN, "accountant", "quality"), staffAtt.mine);
+router.get("/staff/attendance/month", requireAuth(...ADMIN), staffAtt.teamMonth); // whole office, one month
+router.get("/staff/attendance", requireAuth(...ADMIN), staffAtt.team);
+router.put("/staff/attendance/settings", requireAuth(...ADMIN), staffAtt.saveSettings);
 
 // 👋 trainer bell: "new student in your class"
 router.get("/trainer/alerts", requireAuth(...STAFF), listMyAlerts);
@@ -155,7 +218,8 @@ router.post("/trainer/alerts/read", requireAuth(...STAFF), markAlertsRead);
 router.delete("/users/:id", requireAuth(), deleteUser); // students: self only (checked inside)
 router.get("/admin/users-by-stage", auth(...STAFF), getUsersByStage);
 router.get("/admin/teachers", auth(...ADMIN), getAllTeachersFiltered);
-router.get("/admin/badges", requireAuth(...ADMIN), require("../../Controllers/UserContollers/adminBadgeController").getBadges); // 🔴 menu counts
+router.get("/admin/home", requireAuth(...ADMIN), require("../../Controllers/UserContollers/adminHomeController").getHome); // 🏠 dashboard (one call)
+router.get("/admin/badges", requireAuth(...ADMIN, "accountant", "quality"), require("../../Controllers/UserContollers/adminBadgeController").getBadges); // 🔴 menu counts
 router.put("/admin/staff/:id", requireAuth(...ADMIN), updateStaff); // ✏️ edit trainer / manager
 router.get("/admin/class-load", auth(...ADMIN), getClassLoad); // students per stage / section / timing
 

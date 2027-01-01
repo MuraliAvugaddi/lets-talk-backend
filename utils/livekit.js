@@ -86,7 +86,8 @@ const closeRoom = async (name) => {
 };
 
 // ---------- join token (one room, audio only) ----------
-// observer = admin/principal silently listening: hidden from everyone, cannot speak
+// observer = admin/manager watching from the admin portal: cannot speak, and VISIBLE
+//   by name so students see "👀 Manager <name> joined the class" (no more secret join)
 // observer + speak = admin talks: mic allowed, NOT hidden (LiveKit only sends the voice
 //   of visible people) — the trainer & student apps still never show "observer_…" people
 // 👀 Every admin phone / laptop gets its OWN observer identity
@@ -146,7 +147,9 @@ const joinToken = async ({ userId, name, room, staff, observer = false, speak = 
     canPublishSources: [TrackSource.MICROPHONE], // 🎧 audio only — nobody can send video
     canUpdateOwnMetadata: false,
     roomAdmin: !!staff && !observer,
-    hidden: !!observer && !speak, // listening admin: invisible to everyone
+    // 👀 manager watching: VISIBLE with their name → the student app shows
+    //    "Manager <name> joined the class" (they still can't talk until Speak)
+    hidden: false,
   });
   return at.toJwt();
 };
@@ -155,7 +158,7 @@ const joinToken = async ({ userId, name, room, staff, observer = false, speak = 
 // speak=true  → mic allowed. The voice reaches everyone, but the trainer & student
 //               apps never SHOW "observer_…" people (no name, no photo, no count).
 //               (hidden must be off while talking, or LiveKit doesn't send the voice)
-// speak=false → fully hidden again, mic removed
+// speak=false → mic removed (still visible as watching)
 const setObserverSpeaking = async (room, userId, name, speak, identity = "") => {
   let id = String(identity || "");
   const mine = `observer_${String(userId)}`;
@@ -175,7 +178,7 @@ const setObserverSpeaking = async (room, userId, name, speak, identity = "") => 
       canPublishData: !!speak,
       canPublishSources: [TrackSource.MICROPHONE],
       canUpdateMetadata: false,
-      hidden: !speak,
+      hidden: false, // 👀 always visible — students see "Manager <name> is watching"
     },
   });
 };

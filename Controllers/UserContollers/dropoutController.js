@@ -63,7 +63,14 @@ const tellEveryone = (req, user) => {
  * the stage they stopped (dropout at Stage 4 → Stage 1…4 material). Returns the Dropout row.
  */
 const applyDropout = async (req, user, { language, stage, reason, reasonType = "", via = "" }) => {
+  // 👨‍🏫 whose class was it? (kept on the row — the trainer may change class later)
+  let trainer = null;
+  try {
+    trainer = await require("../../utils/classTrainer").trainerOfStudent(user, language, stage);
+  } catch (_) {}
   const drop = await Dropout.create({
+    trainerId: trainer ? trainer._id : null,
+    trainerName: trainer ? trainer.name : "",
     userId: user._id,
     name: user.name,
     phone: user.phone,
@@ -205,13 +212,38 @@ const listDropouts = async (req, res) => {
     const q = String(req.query.q || "").trim();
     if (q) filter.$or = [{ name: new RegExp(escapeRegex(q), "i") }, { phone: new RegExp(escapeRegex(q)) }];
 
-    const [rows, counts] = await Promise.all([
+    const classTrainer = require("../../utils/classTrainer");
+    const [rows, counts, allDropped, tMap] = await Promise.all([
       Dropout.find(filter).sort({ createdAt: -1 }).limit(500).lean(),
       Dropout.aggregate([
         { $match: { status: "dropped" } },
         { $group: { _id: { language: "$language", stage: "$stage" }, n: { $sum: 1 } } },
       ]),
+      Dropout.find({ status: "dropped" }).select("language stage mode onlineSection trainerName").lean(),
+      classTrainer.trainerMap(),
     ]);
+    // 👨‍🏫 trainer of each dropout: saved name, else the trainer of that class now (old rows)
+    const trainerOf = (r) => {
+      if (r.trainerName) return r.trainerName;
+      const list = tMap.get(classTrainer.keyOf(r.language, r.stage, r.mode, r.onlineSection)) || [];
+      return list.map((t) => t.name).join(" / ");
+    };
+    // "English • Stage 2 • Stream E1 • Ravi → 4 dropped"
+    const tally = new Map();
+    for (const r of allDropped) {
+      const name = trainerOf(r) || "No trainer";
+      const online = r.language === "Hindi" || r.mode !== "offline";
+      const sec = r.language === "English" && online ? String(r.onlineSection || "").toUpperCase() : "";
+      const k = `${r.language}|${r.stage}|${online ? "online" : "offline"}|${sec}|${name}`;
+      if (!tally.has(k)) {
+        tally.set(k, { language: r.language, stage: r.stage, mode: online ? "online" : "offline", section: sec, trainerName: name, count: 0 });
+      }
+      tally.get(k).count++;
+    }
+    const byTrainer = [...tally.values()].sort(
+      (a, b) =>
+        a.language.localeCompare(b.language) || a.stage.localeCompare(b.stage) || b.count - a.count || a.trainerName.localeCompare(b.trainerName)
+    );
 
     // live fee status (the student may have paid later)
     const users = await User.find({ _id: { $in: rows.map((r) => r.userId) } })
@@ -222,6 +254,7 @@ const listDropouts = async (req, res) => {
       const u = byId.get(String(r.userId));
       return {
         ...r,
+        trainerName: trainerOf(r), // 👨‍🏫
         notesCount: (r.notes || []).length,
         lastNote: (r.notes || []).length ? r.notes[r.notes.length - 1] : null,
         notes: undefined,
@@ -236,7 +269,7 @@ const listDropouts = async (req, res) => {
       summary[c._id.language][c._id.stage] = c.n;
     }
 
-    res.status(200).json({ summary, dropouts: list });
+    res.status(200).json({ summary, byTrainer, dropouts: list });
   } catch (error) {
     console.error("List Dropouts Error:", error);
     res.status(500).json({ message: "Server Error" });

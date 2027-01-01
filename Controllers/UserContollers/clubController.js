@@ -1,10 +1,10 @@
 // =====================================================
-// 🗣 CLUBS — English Club Stage 1–5 + Hindi Club Stage 1–5
+// 🗣 CLUBS — English Club Stage 1–7 + Hindi Club Stage 1–7
 //
 //   Only students who were GIVEN ACCESS see a club (no access → no club card).
 //
 //   Trainer / manager / admin — give or remove access (student gets a notification)
-//     POST   /api/clubs/access            { userId, language, stage: "stage1".."stage5", note? }
+//     POST   /api/clubs/access            { userId, language, stage: "stage1".."stage7", note? }
 //     DELETE /api/clubs/access/:userId?language=English
 //     GET    /api/clubs/access?language=&stage=&userId=   → who has access
 //            (club trainer: only her own club, with each student's class stage)
@@ -35,7 +35,7 @@ const { dateKey, normalizeDateKey } = require("../../utils/time");
 const { normLanguage, normStage, stageVariants, isValidId, ADMIN_ROLES } = require("../../utils/normalize");
 
 const LANGS = ["English", "Hindi"];
-const STAGES = club.CLUB_STAGES; // stage1 … stage5
+const STAGES = club.CLUB_STAGES; // stage1 … stage7
 const MAX_SEGMENT_SEC = 3 * 60; // app killed in the club → count at most 3 min for that gap
 const ID_PREFIX = "club_";
 
@@ -153,7 +153,7 @@ const grantAccess = async (req, res) => {
     const stage = normStage(req.body.stage);
     if (!isValidId(userId)) return res.status(400).json({ message: "Student is required" });
     if (!language) return res.status(400).json({ message: "Language must be English or Hindi" });
-    if (!club.isClubStage(stage)) return res.status(400).json({ message: "Choose a club stage from 1 to 5" });
+    if (!club.isClubStage(stage)) return res.status(400).json({ message: "Choose a club stage from 1 to 7" });
 
     const student = await User.findOne({ _id: userId, role: "student" })
       .select("name language englishAccess hindiAccess isDropout")
