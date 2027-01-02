@@ -80,7 +80,7 @@ const arrivalInfo = (user, when, batchTime) => {
   const mins = istMinutesOfDay(when);
   // 🗣 club trainer: no class timing → always Present when she starts the club
   if (require("../../utils/club").isClubTrainer(user)) return { status: "Present", lateByMinutes: 0 };
-  // 👤 1:1 trainer: classes at each student's own time → Present when he starts
+  // 👤 1on1 trainer: classes at each student's own time → Present when he starts
   if (require("../../utils/oneToOne").isOneTrainer(user)) return { status: "Present", lateByMinutes: 0 };
   if (isStaff(user)) {
     const a = rules.trainerArrival(mins, user.mode);
@@ -311,7 +311,7 @@ const joinOnlineClass = async (req, res) => {
       return clubs.joinClub(req, res, user, { language, stage });
     }
 
-    // 👤 1:1 student: his own slot ("10:00 AM - 12:00 PM") decides on time / late
+    // 👤 1on1 student: his own slot ("10:00 AM - 12:00 PM") decides on time / late
     const oneSlot =
       user.role === "student" && require("../../utils/oneToOne").isOneStudent(user, language)
         ? require("../../utils/oneToOne").slotLabel(user.oneToOne)
@@ -1182,7 +1182,7 @@ const getAllStudentsFiltered = async (req, res) => {
 // =====================================================
 const getTrainerClassroomRoster = async (req, res) => {
   try {
-    // 👤 1:1 trainer: his 1:1 students (each with his own slot + stage)
+    // 👤 1on1 trainer: his 1on1 students (each with his own slot + stage)
     if (req.user && require("../../utils/oneToOne").isOneTrainer(req.user)) return oneToOneRoster(req, res);
     let stage = normStage(req.query.stage) || "stage1";
     // 🪜 Hindi level: Stage 2's / 4's / 6's / 7's list = the level class (Stage 1 / 3 / 5) with all its stages
@@ -1197,7 +1197,7 @@ const getTrainerClassroomRoster = async (req, res) => {
 
     const studentQuery = { role: "student" };
     studentQuery[`${isHindi ? "hindiAccess" : "englishAccess"}.${stage}`] = true;
-    // 👤 1:1 students of this language are in their own private class, not in this list
+    // 👤 1on1 students of this language are in their own private class, not in this list
     studentQuery.$nor = [{ "oneToOne.on": true, "oneToOne.language": language }];
 
     // Hindi classes are not split by mode or section (same behaviour as before)
@@ -1344,7 +1344,7 @@ const getTrainerClassroomRoster = async (req, res) => {
   }
 };
 
-// 👤 1:1 trainer's list: same shape as the class roster (trainer app needs no change)
+// 👤 1on1 trainer's list: same shape as the class roster (trainer app needs no change)
 const oneToOneRoster = async (req, res) => {
   const one = require("../../utils/oneToOne");
   const date = normalizeDateKey(req.query.date) || dateKey();

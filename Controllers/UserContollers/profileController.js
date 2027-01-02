@@ -168,7 +168,7 @@ const updateStaff = async (req, res) => {
           staff.teacherSection = CLUB_SECTION;
           staff.mode = "online";
         } else if (require("../../utils/oneToOne").isOneSection(req.body.teacherSection)) {
-          // 👤 1:1 trainer: online only, students of any stage at their own times
+          // 👤 1on1 trainer: online only, students of any stage at their own times
           staff.teacherSection = require("../../utils/oneToOne").ONE_SECTION;
           staff.mode = "online";
         } else {
@@ -185,7 +185,7 @@ const updateStaff = async (req, res) => {
       if (on) {
         if (staff.language !== "English") return res.status(400).json({ message: "Two shifts are for English trainers only (Hindi is online only)" });
         if (isClubSection(staff.teacherSection)) return res.status(400).json({ message: "Club trainers can't have two shifts" });
-        if (require("../../utils/oneToOne").isOneTrainer(staff)) return res.status(400).json({ message: "1:1 trainers can't have two shifts" });
+        if (require("../../utils/oneToOne").isOneTrainer(staff)) return res.status(400).json({ message: "1on1 trainers can't have two shifts" });
         const section = normSection(t.section);
         if (section === "None") return res.status(400).json({ message: "Pick the online stream (E1 – E5) for the online shift" });
         staff.twoShift = { on: true, morning: t.morning === "offline" ? "offline" : "online", section };

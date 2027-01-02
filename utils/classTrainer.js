@@ -4,7 +4,7 @@
 //   English online  → English|stage2|online|A      (Stream E1)
 //   English offline → English|stage2|offline|
 //   Hindi           → Hindi|stage2|online|         (Hindi is online, no stream)
-// Club trainers and 1:1 trainers are not class trainers. A two-shift trainer
+// Club trainers and 1on1 trainers are not class trainers. A two-shift trainer
 // teaches his stage in BOTH modes (online stream + offline).
 // Used by the Dropouts report ("Stage 2 • Ravi → 4 dropped").
 // =====================================================
@@ -38,7 +38,7 @@ const trainerMap = async () => {
   return map;
 };
 
-/** the trainer of one student's class (1:1 student → his 1:1 trainer) */
+/** the trainer of one student's class (1on1 student → his 1on1 trainer) */
 const trainerOfStudent = async (user, language, stage, map = null) => {
   const o = user && user.oneToOne;
   if (o && o.on && String(o.language).toLowerCase() === String(language).toLowerCase()) {

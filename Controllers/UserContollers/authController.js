@@ -79,7 +79,7 @@ const toPublicUser = (user) => ({
   modeBase: user.modeBase || "",
   modeTempUntil: user.modeTempUntil || null,
   twoShift: user.twoShift && user.twoShift.on ? user.twoShift : { on: false }, // 🔁 trainer two shifts
-  oneToOne: user.oneToOne && user.oneToOne.on ? user.oneToOne : { on: false }, // 👤 1:1 student (trainer + time)
+  oneToOne: user.oneToOne && user.oneToOne.on ? user.oneToOne : { on: false }, // 👤 1on1 student (trainer + time)
 });
 
 // Only admins should see "student_update" events, not all 2,000 phones
@@ -244,7 +244,7 @@ const registerUser = async (req, res) => {
           : isClubSection(teacherSection)
             ? CLUB_SECTION
             : require("../../utils/oneToOne").isOneSection(teacherSection)
-              ? require("../../utils/oneToOne").ONE_SECTION // 👤 1:1 trainer
+              ? require("../../utils/oneToOne").ONE_SECTION // 👤 1on1 trainer
               : normSection(teacherSection),
       batchTime: requestedRole === "student" ? normBatch(batchTime) || "" : "",
       englishAccess: emptyAccessMap(),

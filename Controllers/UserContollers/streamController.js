@@ -214,14 +214,14 @@ const prepareCall = async (req, res) => {
     // 🗣 CLUB: one room per language + stage for every section / timing
     if (type === "club") return prepareClub(req, res, user, { language, stage, modes, isAdmin, rtc });
 
-    // 👤 ONE-BY-ONE (1:1): trainer + ONE student in their own room at the student's time
-    //    (when Sir's special class is ON, everyone — 1:1 too — goes to Sir's class below)
+    // 👤 ONE-BY-ONE (1on1): trainer + ONE student in their own room at the student's time
+    //    (when Sir's special class is ON, everyone — 1on1 too — goes to Sir's class below)
     if (type === "class" && !isAdmin) {
       const one = require("../../utils/oneToOne");
       if (one.isOneTrainer(user) && !modes.assembly) return prepareOneToOne(req, res, user, rtc);
       if (one.isOneStudent(user, language) && !modes.assembly) {
         const callId = one.roomFor(language, user._id);
-        console.log(`🎧 student ${user.name || user._id} • 1:1 with ${user.oneToOne.trainerName} → ${callId}`);
+        console.log(`🎧 student ${user.name || user._id} • 1on1 with ${user.oneToOne.trainerName} → ${callId}`);
         return joinAsMember(
           res,
           user,
@@ -499,7 +499,7 @@ const prepareClub = async (req, res, user, { language, stage, modes, isAdmin, rt
 };
 
 // Trainer / admin starts (or returns to) a call
-// 👤 1:1 trainer taps "Start class": the student whose time it is now
+// 👤 1on1 trainer taps "Start class": the student whose time it is now
 //    (or body.studentId from the trainer app's list) → their private room
 const prepareOneToOne = async (req, res, user, rtc) => {
   const one = require("../../utils/oneToOne");
@@ -507,7 +507,7 @@ const prepareOneToOne = async (req, res, user, rtc) => {
     .select("name oneToOne englishAccess hindiAccess")
     .lean();
   if (!students.length) {
-    return res.status(409).json({ error: "No 1:1 students are given to you yet. Ask the manager.", oneToOne: true });
+    return res.status(409).json({ error: "No 1on1 students are given to you yet. Ask the manager.", oneToOne: true });
   }
   const picked = one.pickNow(students);
   const wanted = req.body.studentId ? students.find((s) => String(s._id) === String(req.body.studentId)) : null;
@@ -516,14 +516,14 @@ const prepareOneToOne = async (req, res, user, rtc) => {
     const n = picked.next;
     return res.status(409).json({
       error: n
-        ? `No 1:1 class right now. Next: ${n.name} at ${one.slotLabel(n.oneToOne)}.`
-        : "All your 1:1 classes are over for today.",
+        ? `No 1on1 class right now. Next: ${n.name} at ${one.slotLabel(n.oneToOne)}.`
+        : "All your 1on1 classes are over for today.",
       oneToOne: true,
     });
   }
   const language = s.oneToOne.language;
   const callId = one.roomFor(language, s._id);
-  console.log(`🎧 TRAINER ${user.name || user._id} • 1:1 with ${s.name} (${one.slotLabel(s.oneToOne)}) → ${callId}`);
+  console.log(`🎧 TRAINER ${user.name || user._id} • 1on1 with ${s.name} (${one.slotLabel(s.oneToOne)}) → ${callId}`);
   const ok = await hostCall(
     res,
     user,
@@ -666,14 +666,14 @@ const adminStart = async (req, res) => {
     if (lk.provider() !== "livekit" || !lk.isConfigured()) {
       return res.status(503).json({ error: "Audio classes are not set up yet" });
     }
-    // 👤 1:1 class: open that student's own room (the 1:1 trainer joins the same room later)
+    // 👤 1on1 class: open that student's own room (the 1on1 trainer joins the same room later)
     if (req.body.oneStudentId) {
       const one = require("../../utils/oneToOne");
-      if (!isValidId(req.body.oneStudentId)) return res.status(400).json({ error: "Pick the 1:1 student" });
+      if (!isValidId(req.body.oneStudentId)) return res.status(400).json({ error: "Pick the 1on1 student" });
       const s = await User.findOne({ _id: req.body.oneStudentId, role: "student", "oneToOne.on": true })
         .select("name oneToOne englishAccess hindiAccess")
         .lean();
-      if (!s) return res.status(404).json({ error: "This student has no 1:1 class" });
+      if (!s) return res.status(404).json({ error: "This student has no 1on1 class" });
       const lang = s.oneToOne.language === "Hindi" ? "Hindi" : "English";
       const callId = one.roomFor(lang, s._id);
       let was = false;
@@ -681,7 +681,7 @@ const adminStart = async (req, res) => {
         was = await lk.isRoomLive(callId);
       } catch (_) {}
       if (!was) await lk.openRoom(callId);
-      console.log(`▶ MANAGER ${req.user.name || req.user._id} started 1:1 ${s.name} → ${callId}${was ? " (was live)" : ""}`);
+      console.log(`▶ MANAGER ${req.user.name || req.user._id} started 1on1 ${s.name} → ${callId}${was ? " (was live)" : ""}`);
       if (req.io) {
         req.io.to("admin_room").emit("live_rooms_changed", { room: callId, live: true, at: Date.now() });
         req.io.emit("class_started", { language: lang, oneToOne: true, studentId: String(s._id), callId, byManager: req.user.name || "", at: Date.now() });
@@ -696,7 +696,7 @@ const adminStart = async (req, res) => {
         studentName: s.name,
         trainerName: s.oneToOne.trainerName || "",
         slot: one.slotLabel(s.oneToOne),
-        message: was ? "This 1:1 class is already running — joining it" : `1:1 class started ✅ ${s.name} can join now`,
+        message: was ? "This 1on1 class is already running — joining it" : `1on1 class started ✅ ${s.name} can join now`,
       });
     }
     const language = normLanguage(req.body.language) || "English";
@@ -733,18 +733,42 @@ const adminStart = async (req, res) => {
     }
     let callStage = stage;
     let section = "";
-    if (language === "English") {
-      const sec = String(req.body.section || "").trim().toUpperCase();
-      if (!["A", "B", "C", "D", "E"].includes(sec)) return res.status(400).json({ error: "Pick the stream (E1 – E5)" });
-      const effStage = await effectiveEnglishStage(stage, "online");
-      if (effStage.mergedInto && !effStage.hostSection) callStage = effStage.stage;
-      const eff = await effectiveSection(callStage, sec);
-      section = eff.section || sec;
+    // 🏫 OFFLINE class: the room offline students + the offline trainer use (same rules as their Join)
+    const offline = String(req.body.mode || "").toLowerCase() === "offline";
+    let callId;
+    if (offline) {
+      const modes = await getModes();
+      const rain = !!(modes.rain && rainCovers(modes.rain, stage));
+      if (language === "English") {
+        const eff = await effectiveEnglishStage(stage, "offline");
+        if (eff.mergedInto) callStage = eff.stage;
+        if (!rain && eff.hostSection) {
+          // offline stage merged into an ONLINE stream → that stream's room
+          section = (await effectiveSection(callStage, eff.hostSection)).section;
+        } else {
+          section = "None"; // offline English students have no stream
+        }
+      } else {
+        const eff = await effectiveHindiStage(stage);
+        if (eff.mergedInto) callStage = eff.stage;
+      }
+      callId = rain && !(language === "English" && section !== "None")
+        ? buildOfflineCallId({ language, stage: callStage }) // 🌧 rain day: offline classes meet online
+        : buildCallId({ language, stage: callStage, section, type: "class" });
     } else {
-      const eff = await effectiveHindiStage(stage);
-      if (eff.mergedInto) callStage = eff.stage;
+      if (language === "English") {
+        const sec = String(req.body.section || "").trim().toUpperCase();
+        if (!["A", "B", "C", "D", "E"].includes(sec)) return res.status(400).json({ error: "Pick the stream (E1 – E5)" });
+        const effStage = await effectiveEnglishStage(stage, "online");
+        if (effStage.mergedInto && !effStage.hostSection) callStage = effStage.stage;
+        const eff = await effectiveSection(callStage, sec);
+        section = eff.section || sec;
+      } else {
+        const eff = await effectiveHindiStage(stage);
+        if (eff.mergedInto) callStage = eff.stage;
+      }
+      callId = buildCallId({ language, stage: callStage, section, type: "class" });
     }
-    const callId = buildCallId({ language, stage: callStage, section, type: "class" });
     let already = false;
     try {
       already = await lk.isRoomLive(callId);
@@ -762,7 +786,8 @@ const adminStart = async (req, res) => {
       language,
       stage: callStage,
       section,
-      message: already ? "This class is already running — joining it" : "Class started ✅ Students can join now",
+      mode: offline ? "offline" : "online",
+      message: already ? "This class is already running — joining it" : `Class started ✅ ${offline ? "Offline" : "Online"} students can join now`,
     });
   } catch (e) {
     console.error("admin start:", e);

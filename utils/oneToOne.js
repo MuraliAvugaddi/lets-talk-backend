@@ -1,7 +1,7 @@
 // =====================================================
-// 👤 ONE-BY-ONE (1:1) CLASSES — online only, English + Hindi
+// 👤 ONE-BY-ONE (1on1) CLASSES — online only, English + Hindi
 //
-// Trainer: teacherSection = "OneToOne" (Raju). He has several 1:1 students,
+// Trainer: teacherSection = "OneToOne" (Raju). He has several 1on1 students,
 //   each with his own time slot, any stage:
 //     Ramesh  Stage 2 English  05:30 AM – 07:00 AM
 //     Lokesh  Stage 5 English  10:00 AM – 12:00 PM
@@ -16,7 +16,7 @@ const ONE_SECTION = "OneToOne";
 const CALL_VERSION = process.env.STREAM_CALL_VERSION || "v3";
 const STAGES = ["stage1", "stage2", "stage3", "stage4", "stage5", "stage6", "stage7"];
 
-const isOneSection = (v) => /^(one ?to ?one|one|1:1|1-1|onebyone)$/i.test(String(v || "").trim());
+const isOneSection = (v) => /^(one ?to ?one|one|1:1|1on1|1-1|onebyone)$/i.test(String(v || "").trim());
 const isOneTrainer = (u) => !!u && u.role === "teacher" && isOneSection(u.teacherSection);
 const isOneStudent = (u, language) => {
   const o = u && u.oneToOne;

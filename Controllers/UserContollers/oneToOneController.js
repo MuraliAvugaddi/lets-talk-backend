@@ -1,13 +1,13 @@
 // =====================================================
-// 👤 ONE-BY-ONE (1:1) CLASSES — admin + trainer API
+// 👤 ONE-BY-ONE (1on1) CLASSES — admin + trainer API
 //
 // MANAGER
-//   GET    /api/admin/one-to-one                 1:1 trainers, each with his students + slots
+//   GET    /api/admin/one-to-one                 1on1 trainers, each with his students + slots
 //   GET    /api/admin/one-to-one/search?q=       find online students (name / phone) to add
-//   PUT    /api/admin/one-to-one/student/:id     { trainerId, start:"05:30", end:"07:00" }  give / change 1:1
+//   PUT    /api/admin/one-to-one/student/:id     { trainerId, start:"05:30", end:"07:00" }  give / change 1on1
 //   DELETE /api/admin/one-to-one/student/:id     back to the normal stream class
-// TRAINER (1:1 trainer)
-//   GET    /api/trainer/one-to-one               my 1:1 students today: slot, stage, now / later / done,
+// TRAINER (1on1 trainer)
+//   GET    /api/trainer/one-to-one               my 1on1 students today: slot, stage, now / later / done,
 //                                                attendance today
 // The class itself: POST /api/rtc/prepare-call (streamController) — the server picks the room.
 // =====================================================
@@ -19,7 +19,7 @@ const { dateKey, legacyDateVariants, istMinutesOfDay } = require("../../utils/ti
 
 const STUDENT_FIELDS = "name phone mode language englishAccess hindiAccess oneToOne onlineSection feeStatus";
 
-/** row of a 1:1 student for the apps (phone only for the manager) */
+/** row of a 1on1 student for the apps (phone only for the manager) */
 const studentRow = (s, { withPhone = false, mins = istMinutesOfDay() } = {}) => {
   const o = s.oneToOne || {};
   const stage = one.studentStage(s, o.language);
@@ -108,8 +108,8 @@ const assign = async (req, res, next) => {
       User.findById(req.body.trainerId).select("name role teacherSection language").lean(),
     ]);
     if (!student || student.role !== "student") return res.status(404).json({ message: "Student not found" });
-    if (!one.isOneTrainer(trainer)) return res.status(400).json({ message: "This trainer is not a 1:1 trainer" });
-    if (student.mode === "offline") return res.status(400).json({ message: "1:1 classes are online only — make the student Online first" });
+    if (!one.isOneTrainer(trainer)) return res.status(400).json({ message: "This trainer is not a 1on1 trainer" });
+    if (student.mode === "offline") return res.status(400).json({ message: "1on1 classes are online only — make the student Online first" });
     const language = trainer.language === "Hindi" ? "Hindi" : "English";
     if (!one.studentStage(student, language))
       return res.status(400).json({ message: `Give ${student.name} a ${language} stage first (stage access)` });
@@ -135,7 +135,7 @@ const assign = async (req, res, next) => {
     await student.save();
     emitChange(req, student._id);
     res.json({
-      message: `${student.name} → 1:1 with ${trainer.name} • ${one.slotLabel(student.oneToOne)}`,
+      message: `${student.name} → 1on1 with ${trainer.name} • ${one.slotLabel(student.oneToOne)}`,
       student: studentRow(student.toObject(), { withPhone: true }),
     });
   } catch (e) {

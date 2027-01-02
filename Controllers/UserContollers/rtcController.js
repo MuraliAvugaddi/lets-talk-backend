@@ -39,7 +39,7 @@ const mayJoin = async (user, room) => {
   if (isStaff(user)) return true;
   if (!ROOM_RE.test(room) || !room.includes(`_${todayTag()}_`)) return false;
 
-  // 👤 1:1 room: only THAT student (and staff, above)
+  // 👤 1on1 room: only THAT student (and staff, above)
   const oneRoom = require("../../utils/oneToOne").parseRoom(room);
   if (oneRoom) return String(user._id).toLowerCase() === oneRoom.studentId;
 
@@ -256,7 +256,7 @@ const describeRoom = (name) => {
   }
   if (name.startsWith("assembly_")) return { language: "", stage: "", section: "", mode: "online", kind: "special" };
   const o = require("../../utils/oneToOne").parseRoom(name);
-  if (o) return { language: o.language, stage: "", section: "1:1", mode: "online", kind: "one", studentId: o.studentId };
+  if (o) return { language: o.language, stage: "", section: "1on1", mode: "online", kind: "one", studentId: o.studentId };
   const c = club.parseClubRoom(name);
   if (c) return { language: c.language, stage: c.stage, section: "Club", mode: "online", kind: "club" };
   return { language: "", stage: "", section: "", mode: "", kind: "other" };
@@ -273,7 +273,7 @@ const liveRooms = async (req, res) => {
       .map((r) => ({ ...r, ...describeRoom(r.name) }))
       .filter((r) => r.kind !== "other")
       .sort((a, b) => (a.language + a.stage + a.section).localeCompare(b.language + b.stage + b.section));
-    // 👤 1:1 rooms: show "Ramesh with Raju • Stage 2"
+    // 👤 1on1 rooms: show "Ramesh with Raju • Stage 2"
     const ones = list.filter((r) => r.kind === "one");
     if (ones.length) {
       const one = require("../../utils/oneToOne");
@@ -288,7 +288,7 @@ const liveRooms = async (req, res) => {
         r.trainerName = (p.oneToOne && p.oneToOne.trainerName) || "";
         r.stage = one.studentStage(p, r.language);
         r.slot = one.slotLabel(p.oneToOne);
-        // studentId stays: the admin "Start a class → 1:1" list marks the ones already LIVE
+        // studentId stays: the admin "Start a class → 1on1" list marks the ones already LIVE
       }
     }
     res.status(200).json({ rooms: list });
