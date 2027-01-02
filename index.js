@@ -14,7 +14,7 @@ const cron = require("node-cron");
 dotenv.config();
 
 const { getJwtSecret, resolveUser } = require("./middleware/authMiddleware");
-const { STAFF_ROLES, OFFICE_ROLES } = require("./utils/normalize");
+const { STAFF_ROLES, ADMIN_ROLES, OFFICE_ROLES } = require("./utils/normalize");
 
 // =====================================================
 // ENVIRONMENT CHECK — fail fast instead of running half-configured
@@ -85,8 +85,27 @@ app.use(cors({ origin: corsOrigin }));
 // gzip: the admin's 2,500-student list is ~10x smaller (3 MB → ~300 KB). Apps unzip it automatically.
 app.use(compression({ threshold: 1024 }));
 app.use(express.json({ limit: "1mb" }));
+// 🔐 block MongoDB operator injection: {"phone": {"$ne": ""}} in a JSON body → key removed
+//    (Express 5 query strings are already plain text, so only the body needs cleaning)
+const stripMongoKeys = (v, depth = 0) => {
+  if (!v || typeof v !== "object" || depth > 8) return v;
+  if (Array.isArray(v)) return v.forEach((x) => stripMongoKeys(x, depth + 1)), v;
+  for (const k of Object.keys(v)) {
+    if (k.startsWith("$") || k.includes(".")) delete v[k];
+    else stripMongoKeys(v[k], depth + 1);
+  }
+  return v;
+};
+app.use((req, res, next) => {
+  if (req.body && typeof req.body === "object") stripMongoKeys(req.body);
+  next();
+});
 // 📊 count every API call (which screen keeps the server busy?) → log line every 5 min: "📊 [stats …]"
 const reqStats = require("./utils/reqStats");
+// 📬🔒🔁 queue, locks, idempotency (registered here so their indexes get built at start)
+require("./Models/job");
+require("./Models/lock");
+require("./Models/idempotencyKey");
 app.use(reqStats.middleware);
 
 require("./utils/realtime").set(io); // background notifications can update open apps too
@@ -99,6 +118,63 @@ app.use((req, res, next) => {
 // ROUTES
 // =====================================================
 app.get("/api/admin/server-stats", require("./middleware/authMiddleware").requireAuth("admin", "manager"), reqStats.endpoint);
+// 🚦 TRAFFIC — one screen for the owner: who is online, how many in classes, how busy the server is
+//    GET /api/admin/traffic
+app.get("/api/admin/traffic", require("./middleware/authMiddleware").requireAuth("admin", "manager"), async (req, res) => {
+  const os = require("os");
+  const out = { at: new Date().toISOString(), pid: process.pid };
+  try {
+    // 👥 online now: every connected app (all workers, via the cluster adapter)
+    const sockets = await Promise.race([io.fetchSockets(), new Promise((r) => setTimeout(() => r(null), 3000))]);
+    const online = { students: 0, trainers: 0, staff: 0, guests: 0, total: 0 };
+    const seen = new Set();
+    for (const sk of sockets || []) {
+      const u = sk.data && sk.data.user;
+      const key = u ? String(u._id) : `g_${sk.id}`;
+      if (seen.has(key)) continue; // one person with 2 sockets = 1
+      seen.add(key);
+      if (!u) online.guests++;
+      else if (u.role === "student") online.students++;
+      else if (u.role === "teacher") online.trainers++;
+      else online.staff++;
+    }
+    online.total = seen.size;
+    out.online = sockets ? online : null;
+  } catch (_) {
+    out.online = null;
+  }
+  try {
+    // 🎧 live classes right now
+    const lk = require("./utils/livekit");
+    if (lk.provider() === "livekit" && lk.isConfigured()) {
+      const rooms = await Promise.race([lk.listLiveRooms(), new Promise((r) => setTimeout(() => r(null), 3000))]);
+      out.classes = rooms ? { rooms: rooms.length, inside: rooms.reduce((t, r) => t + (r.participants || 0), 0) } : null;
+    }
+  } catch (_) {
+    out.classes = null;
+  }
+  // 🖥 this server
+  const mem = process.memoryUsage();
+  const workers = Math.max(1, Number(process.env.WORKERS) || 1);
+  out.server = {
+    workers,
+    cores: os.cpus().length,
+    load1: Math.round(os.loadavg()[0] * 100) / 100,
+    freeMemMB: Math.round(os.freemem() / 1048576),
+    totalMemMB: Math.round(os.totalmem() / 1048576),
+    workerMemMB: Math.round(mem.rss / 1048576),
+    uptimeMin: Math.round(process.uptime() / 60),
+  };
+  // 📊 requests (this worker; Linux shares requests evenly, so × workers ≈ whole server)
+  out.requests = reqStats.snapshot();
+  try {
+    out.queue = await require("./utils/jobs").stats(); // 📬 background jobs: waiting / failed
+  } catch (_) {
+    out.queue = null;
+  }
+  res.set("Cache-Control", "no-store");
+  res.status(200).json(out);
+});
 app.use("/api", userRoutes);
 app.use("/api/test", testRoutes);
 app.use("/api/live", liveRoutes);
@@ -169,9 +245,12 @@ io.on("connection", (socket) => {
     socket.join(cleanId);
   });
 
+  // 🔐 admin_room carries student names + phone numbers (student_update, fees, admissions …)
+  //    → ONLY a logged-in manager / admin / office account. Never without a token (the admin
+  //    app always sends it) and never a trainer (trainers must not see student phones).
   socket.on("join_admin_room", () => {
-    if (user && !STAFF_ROLES.includes(user.role) && !OFFICE_ROLES.includes(user.role)) return; // 🗂 office dashboards get live updates too
-    if (!user && enforce) return;
+    if (!user) return;
+    if (!ADMIN_ROLES.includes(user.role) && !OFFICE_ROLES.includes(user.role)) return;
     socket.join("admin_room");
   });
 });
@@ -209,6 +288,7 @@ const runStartupMigrations = async () => {
     const collections = await mongoose.connection.db.listCollections({}, { nameOnly: true }).toArray();
     for (const { name } of collections) {
       if (name.startsWith("system.")) continue;
+      if (["jobs", "locks", "idempotencykeys"].includes(name)) continue; // these SHOULD clean themselves
       const indexes = await mongoose.connection.db.collection(name).indexes().catch(() => []);
       for (const ix of indexes) {
         if (ix.expireAfterSeconds !== undefined && ix.name !== "_id_") {
@@ -225,7 +305,7 @@ const runStartupMigrations = async () => {
   await drop("staffattendances", "userId_1_date_1", "office staff now mark twice a day (morning + afternoon)");
 
   // Build the new indexes defined in the models
-  for (const name of ["User", "Attendance", "Result", "Test", "StudyMaterial", "ClubAttendance", "ClubAccess", "ClubAccessLog", "ChatThread", "ChatMessage", "StaffAttendance", "TrainerLeave", "Admission"]) {
+  for (const name of ["User", "Attendance", "Result", "Test", "StudyMaterial", "ClubAttendance", "ClubAccess", "ClubAccessLog", "ChatThread", "ChatMessage", "StaffAttendance", "TrainerLeave", "Admission", "ClubMerge", "Job", "Lock", "IdempotencyKey"]) {
     try {
       await mongoose.model(name).syncIndexes();
     } catch (err) {
@@ -242,7 +322,13 @@ mongoose.connection.on("disconnected", () => console.log("🔴 MongoDB disconnec
 // =====================================================
 const cronOptions = { timezone: "Asia/Kolkata", noOverlap: true };
 // multi-core: only the leader worker runs the jobs (otherwise 4 workers = 4× absent marks / pushes)
-const schedule = (...args) => (IS_LEADER ? cron.schedule(...args) : { stop() {} });
+// 🔒 + a lock in MongoDB, so even with 2+ SERVERS a job runs once (name = its place in this file)
+let cronNo = 0;
+const schedule = (expr, fn, opts) => {
+  const name = `cron#${++cronNo}`;
+  if (!IS_LEADER) return { stop() {} };
+  return cron.schedule(expr, () => require("./utils/lock").withLock(name, 10 * 60 * 1000, fn), opts);
+};
 
 // 20:15 IST — after the last batch (6:30–8:00 PM) has finished
 const autoAbsentCron = schedule(
@@ -344,6 +430,7 @@ const startServer = async () => {
     server.listen({ port: Number(PORT), host: "0.0.0.0", backlog: 4096 }, () => {
       console.log(`🚀 Let's Speak backend on port ${PORT} (timezone ${process.env.TZ})`);
       if (process.env.NODE_ENV !== "test") reqStats.start(); // 📊 stats line every 5 min
+      if (process.env.NODE_ENV !== "test") require("./utils/jobs").start(); // 📬 background job queue
     });
   } catch (error) {
     console.error("❌ Server startup failed:", error.message);
@@ -353,6 +440,7 @@ const startServer = async () => {
 
 const shutdown = async () => {
   try {
+    require("./utils/jobs").stop();
     autoAbsentCron.stop();
     monthlyFeeCron.stop();
     monthlyFeeCatchUp.stop();

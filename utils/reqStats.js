@@ -104,4 +104,10 @@ const stop = () => {
 // GET /api/admin/server-stats → this worker's counting so far + the last full window
 const endpoint = (req, res) => res.status(200).json({ pid: process.pid, now: summarize(window, started), last });
 
-module.exports = { middleware, start, stop, endpoint, _internal: { normalize, summarize, flush, reset: () => (window = new Map()) } };
+/** for the Traffic screen: the counting so far (this worker) + the last full window, top 15 routes */
+const snapshot = () => {
+  const cut = (x) => (x ? { ...x, rows: x.rows.slice(0, 15) } : null);
+  return { now: cut(summarize(window, started)), last: cut(last), everyMin: EVERY_MIN };
+};
+
+module.exports = { middleware, start, stop, endpoint, snapshot, _internal: { normalize, summarize, flush, reset: () => (window = new Map()) } };

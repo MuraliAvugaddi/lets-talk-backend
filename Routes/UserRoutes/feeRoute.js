@@ -1,5 +1,6 @@
 const express = require("express");
 const router = express.Router();
+const { idempotent } = require("../../middleware/idempotency"); // 🔁 double tap = one action
 const multer = require("multer");
 const {
   uploadFeeScreenshot,
@@ -52,14 +53,14 @@ const uploadScreenshot = (req, res, next) =>
   });
 
 // Student
-router.post("/upload-fee-screenshot", auth(), uploadScreenshot, uploadFeeScreenshot);
+router.post("/upload-fee-screenshot", auth(), idempotent(), uploadScreenshot, uploadFeeScreenshot);
 router.get("/my-status", auth(), getMyFeeStatus);
 router.delete("/my-screenshot", auth(), deleteMyFeeScreenshot);
 
 // Admin
-router.post("/verify-fee", requireAuth(...ADMIN), verifyFeePayment);
-router.get("/pending-fees", auth(...ADMIN), getPendingFeeSubmissions);
-router.get("/history", auth(...ADMIN), getAllFeeHistory);
+router.post("/verify-fee", requireAuth(...ADMIN), idempotent(), verifyFeePayment);
+router.get("/pending-fees", requireAuth(...ADMIN), getPendingFeeSubmissions);
+router.get("/history", requireAuth(...ADMIN), getAllFeeHistory);
 router.get("/overview", requireAuth(...ADMIN), getFeeOverview); // 🧩 per stage + stream: uploaded / not yet
 router.post("/message", requireAuth(...ADMIN), sendFeeMessage); // ✉️ "please upload again" …
 router.get("/student/:id/months", requireAuth(...ADMIN), getStudentFeeMonths); // 📅 fee month by month

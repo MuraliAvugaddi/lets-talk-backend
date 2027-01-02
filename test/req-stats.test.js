@@ -41,3 +41,21 @@ test("real requests are counted per route; admin endpoint needs login", async ()
     stopCrons();
   }
 });
+
+test("traffic snapshot: top routes of this worker (for the admin Traffic screen)", () => {
+  const rs = require("../utils/reqStats");
+  rs._internal.reset();
+  const fake = (method, url) => {
+    const handlers = {};
+    const res = { statusCode: 200, getHeader: () => 100, on: (e, f) => (handlers[e] = f) };
+    rs.middleware({ method, originalUrl: url }, res, () => {});
+    handlers.finish && handlers.finish();
+  };
+  fake("GET", "/api/clubs/my");
+  fake("GET", "/api/clubs/my");
+  fake("POST", "/api/rtc/prepare-call");
+  const s = rs.snapshot();
+  assert.equal(s.now.total, 3);
+  assert.ok(s.now.rows.length <= 15);
+  assert.equal(s.now.rows.find((r) => r.route === "GET /api/clubs/my").count, 2);
+});

@@ -54,39 +54,74 @@ const topicForTarget = (target) => {
   return "students";
 };
 
-/** Send to a topic (students / mode_online / mode_offline). Never throws. */
-const toTopic = async (topic, msg) => {
-  const m = client();
-  if (!m || !topic) return;
-  try {
-    await m.send({ ...build(msg), topic });
-  } catch (e) {
-    console.error(`Push to topic ${topic} failed:`, e.message);
-  }
-};
-
 const BAD_TOKEN = new Set([
   "messaging/registration-token-not-registered",
   "messaging/invalid-registration-token",
   "messaging/invalid-argument",
 ]);
 
-/** Send to one or more students (by user id or user doc). Never throws. */
-const toUsers = async (users, msg) => {
+// ---- the real senders (THROW on failure, so the queue can retry) ----
+const sendTopicNow = async (topic, msg) => {
   const m = client();
-  if (!m) return;
-  try {
-    const User = require("../Models/users");
-    const list = (Array.isArray(users) ? users : [users]).filter(Boolean);
-    const ids = list.map((u) => (u && u._id ? u._id : u));
-    const docs = await User.find({ _id: { $in: ids } }).select("fcmTokens").lean();
-    const tokens = [...new Set(docs.flatMap((d) => d.fcmTokens || []))];
-    for (let i = 0; i < tokens.length; i += 500) {
-      const chunk = tokens.slice(i, i + 500);
-      const res = await m.sendEachForMulticast({ ...build(msg), tokens: chunk });
-      const dead = chunk.filter((_, k) => !res.responses[k].success && BAD_TOKEN.has(res.responses[k].error?.code));
-      if (dead.length) await User.updateMany({ fcmTokens: { $in: dead } }, { $pull: { fcmTokens: { $in: dead } } });
+  if (!m || !topic) return;
+  await m.send({ ...build(msg), topic });
+};
+
+const sendUsersNow = async (ids, msg) => {
+  const m = client();
+  if (!m || !ids || !ids.length) return;
+  const User = require("../Models/users");
+  const docs = await User.find({ _id: { $in: ids } }).select("fcmTokens").lean();
+  const tokens = [...new Set(docs.flatMap((d) => d.fcmTokens || []))];
+  for (let i = 0; i < tokens.length; i += 500) {
+    const chunk = tokens.slice(i, i + 500);
+    const res = await m.sendEachForMulticast({ ...build(msg), tokens: chunk });
+    // phones that uninstalled the app → forget their token (one bad phone never fails the job)
+    const dead = chunk.filter((_, k) => !res.responses[k].success && BAD_TOKEN.has(res.responses[k].error?.code));
+    if (dead.length) await User.updateMany({ fcmTokens: { $in: dead } }, { $pull: { fcmTokens: { $in: dead } } });
+  }
+};
+
+// 📬 queue handlers: a failed send (Firebase down, no internet) is retried by utils/jobs.js
+const jobs = require("./jobs");
+jobs.register("push.topic", ({ topic, msg }) => sendTopicNow(topic, msg));
+jobs.register("push.users", ({ ids, msg }) => sendUsersNow(ids, msg));
+
+/** Send to a topic (students / mode_online / mode_offline). Never throws.
+ *  Queue running → it goes through the message queue (answer at once, retried if it fails). */
+const toTopic = async (topic, msg) => {
+  if (!client() || !topic) return;
+  if (jobs.isRunning()) {
+    try {
+      await jobs.enqueue("push.topic", { topic, msg });
+      return;
+    } catch (_) {
+      /* queue not reachable → send directly below */
     }
+  }
+  try {
+    await sendTopicNow(topic, msg);
+  } catch (e) {
+    console.error(`Push to topic ${topic} failed:`, e.message);
+  }
+};
+
+/** Send to one or more students (by user id or user doc). Never throws. Goes through the queue. */
+const toUsers = async (users, msg) => {
+  if (!client()) return;
+  const list = (Array.isArray(users) ? users : [users]).filter(Boolean);
+  const ids = [...new Set(list.map((u) => String(u && u._id ? u._id : u)))];
+  if (!ids.length) return;
+  if (jobs.isRunning()) {
+    try {
+      await jobs.enqueue("push.users", { ids, msg });
+      return;
+    } catch (_) {
+      /* queue not reachable → send directly below */
+    }
+  }
+  try {
+    await sendUsersNow(ids, msg);
   } catch (e) {
     console.error("Push to users failed:", e.message);
   }
@@ -122,4 +157,4 @@ const dropToken = async (token) => {
 // Never let a notification slow down or break an API answer
 const later = (fn) => setImmediate(() => Promise.resolve().then(fn).catch(() => {}));
 
-module.exports = { isEnabled, toTopic, toUsers, syncTopics, dropToken, topicForTarget, topicForMode, later };
+module.exports = { isEnabled, toTopic, toUsers, syncTopics, dropToken, topicForTarget, topicForMode, later, sendTopicNow, sendUsersNow };

@@ -1,5 +1,10 @@
 const express = require("express");
 const router = express.Router();
+// ⚡ admin changed something (publish / edit / delete) → drop the short cache so students see it now
+router.use((req, res, next) => {
+  if (req.method !== "GET") res.on("finish", () => require("../../utils/memo").clearMemo());
+  next();
+});
 const multer = require("multer");
 const {
   createPromo,
@@ -52,7 +57,7 @@ const uploadMedia = (req, res, next) =>
 router.get("/active", getActivePromos);
 
 // Admin
-router.get("/", auth(...ADMIN), listPromos);
+router.get("/", requireAuth(...ADMIN), listPromos);
 router.post("/", requireAuth(...ADMIN), uploadMedia, createPromo);
 router.patch("/:id", requireAuth(...ADMIN), updatePromo);
 router.delete("/:id", requireAuth(...ADMIN), deletePromo);

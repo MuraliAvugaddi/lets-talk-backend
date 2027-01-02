@@ -1,3 +1,4 @@
+const { memo } = require("../../utils/memo"); // ⚡ tiny shared cache
 const Promo = require("../../Models/promo");
 const { uploadPromoImage, uploadPromoVideo, deleteFromCloudinary } = require("../../utils/cloudinary");
 
@@ -179,14 +180,17 @@ const getActivePromos = async (req, res) => {
   try {
     const mode = String(req.query.mode || "online").toLowerCase() === "offline" ? "offline" : "online";
     const now = new Date();
-    const promos = await Promo.find({
-      active: true,
-      targetMode: { $in: ["all", mode] },
-      $or: [{ endsAt: null }, { endsAt: { $gt: now } }],
-    })
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .lean();
+    // ⚡ every student opening the app asks this → one database read per 30 s per mode
+    const promos = await memo(`promos|${mode}`, 30 * 1000, () =>
+      Promo.find({
+        active: true,
+        targetMode: { $in: ["all", mode] },
+        $or: [{ endsAt: null }, { endsAt: { $gt: new Date() } }],
+      })
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .lean()
+    );
     res.status(200).json({ promos: promos.filter((p) => isLive(p, mode, now)).map(publicView) });
   } catch (error) {
     console.error("Active promos error:", error);

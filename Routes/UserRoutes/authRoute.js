@@ -1,5 +1,6 @@
 const express = require("express");
 const router = express.Router();
+const { idempotent } = require("../../middleware/idempotency"); // 🔁 double tap = one action
 const { listHolidays, addHolidays, removeHoliday } = require("../../Controllers/UserContollers/holidayController");
 const { getAppVersion, setAppVersion } = require("../../Controllers/UserContollers/appVersionController");
 
@@ -131,8 +132,8 @@ router.put("/user/batch-time", requireAuth("student"), updateMyBatchTime);
 //        USERS (admin)
 // ==============================
 router.get("/users", requireAuth(...ADMIN), getAllUsers);
-router.get("/admin/all-students", auth(...ADMIN, "accountant"), getAllUsers); // 💰 accountant: fee lists
-router.get("/admin/student/:id", auth(...ADMIN), getStudentById); // one student (live Student Control screen)
+router.get("/admin/all-students", requireAuth(...ADMIN, "accountant"), getAllUsers); // 💰 accountant: fee lists
+router.get("/admin/student/:id", requireAuth(...ADMIN), getStudentById); // one student (live Student Control screen)
 router.put("/update-access", requireAuth(...ADMIN), updateUserAccess);
 router.put("/admin/update-student-status", requireAuth(...ADMIN, "accountant"), updateStudentStatus); // 💰 accountant: fee status only
 // 🔁 online ↔ offline for 1 day / 2 days / 1 week / permanent
@@ -176,7 +177,7 @@ const admission = require("../../Controllers/UserContollers/admissionController"
 router.get("/admin/admissions/report", requireAuth(...ADMIN), admission.report);
 router.get("/admin/admissions/check", requireAuth(...ADMIN), admission.check); // 🔍 phone already a student?
 router.get("/admin/admissions", requireAuth(...ADMIN), admission.list);
-router.post("/admin/admissions", requireAuth(...ADMIN), admission.create);
+router.post("/admin/admissions", requireAuth(...ADMIN), idempotent(), admission.create);
 router.put("/admin/admissions/:id", requireAuth(...ADMIN), admission.update);
 router.post("/admin/admissions/:id/note", requireAuth(...ADMIN), admission.addNote);
 router.delete("/admin/admissions/:id", requireAuth(...ADMIN), admission.remove);
@@ -217,12 +218,12 @@ router.put("/staff/attendance/settings", requireAuth(...ADMIN), staffAtt.saveSet
 router.get("/trainer/alerts", requireAuth(...STAFF), listMyAlerts);
 router.post("/trainer/alerts/read", requireAuth(...STAFF), markAlertsRead);
 router.delete("/users/:id", requireAuth(), deleteUser); // students: self only (checked inside)
-router.get("/admin/users-by-stage", auth(...STAFF), getUsersByStage);
-router.get("/admin/teachers", auth(...ADMIN), getAllTeachersFiltered);
+router.get("/admin/users-by-stage", requireAuth(...STAFF), getUsersByStage);
+router.get("/admin/teachers", requireAuth(...ADMIN), getAllTeachersFiltered);
 router.get("/admin/home", requireAuth(...ADMIN), require("../../Controllers/UserContollers/adminHomeController").getHome); // 🏠 dashboard (one call)
 router.get("/admin/badges", requireAuth(...ADMIN, "accountant", "quality"), require("../../Controllers/UserContollers/adminBadgeController").getBadges); // 🔴 menu counts
 router.put("/admin/staff/:id", requireAuth(...ADMIN), updateStaff); // ✏️ edit trainer / manager
-router.get("/admin/class-load", auth(...ADMIN), getClassLoad); // students per stage / section / timing
+router.get("/admin/class-load", requireAuth(...ADMIN), getClassLoad); // students per stage / section / timing
 
 // ==============================
 //        NOTIFICATIONS
@@ -241,12 +242,12 @@ router.post("/user/sync-online-class", auth(), syncOnlineClass);
 router.post("/user/leave-online-class", auth(), leaveOnlineClass);
 router.get("/user/my-attendance", auth(), getMyAttendance);
 
-router.get("/admin/trainer-roster", auth(...STAFF), getTrainerClassroomRoster);
-router.get("/admin/attendance", auth(...STAFF), getAttendanceSheet);
-router.get("/admin/batch-visitors", auth(...STAFF), getBatchVisitors); // joined outside own batch
-router.get("/admin/batch-summary", auth(...STAFF), getBatchSummary); // per-timing present/late/absent/other
+router.get("/admin/trainer-roster", requireAuth(...STAFF), getTrainerClassroomRoster);
+router.get("/admin/attendance", requireAuth(...STAFF), getAttendanceSheet);
+router.get("/admin/batch-visitors", requireAuth(...STAFF), getBatchVisitors); // joined outside own batch
+router.get("/admin/batch-summary", requireAuth(...STAFF), getBatchSummary); // per-timing present/late/absent/other
 router.post("/admin/auto-absent", requireAuth("admin"), autoMarkAbsent);
-router.get("/admin/trainer-attendance", auth(...STAFF), getTrainerAttendance); // morning + afternoon per trainer
+router.get("/admin/trainer-attendance", requireAuth(...STAFF), getTrainerAttendance); // morning + afternoon per trainer
 
 // ==============================
 //        🏖 HOLIDAYS

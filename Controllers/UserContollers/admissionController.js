@@ -127,6 +127,25 @@ const create = async (req, res, next) => {
     const phone = phone10(req.body.phone);
     if (f.name.length < 2) return res.status(400).json({ message: "Enter the name" });
     if (phone.length !== 10) return res.status(400).json({ message: "Enter a valid 10-digit phone number" });
+    // 🔒 two managers saving the SAME number at the same second → only one goes through
+    //    (the "already added?" check below and the save happen under one lock per phone)
+    const { acquire, release } = require("../../utils/lock");
+    const lockName = `admission:${phone}`;
+    if (!(await acquire(lockName, 15 * 1000))) {
+      return res.status(409).json({ message: "Someone is saving this number right now — refresh in a moment." });
+    }
+    try {
+      return await createLocked(req, res, f, phone);
+    } finally {
+      await release(lockName);
+    }
+  } catch (e) {
+    next(e);
+  }
+};
+
+const createLocked = async (req, res, f, phone) => {
+  {
     const old = await Admission.findOne({ phone }).sort({ createdAt: -1 }).lean();
     if (old && req.body.force !== true) {
       return res.status(409).json({
@@ -159,8 +178,6 @@ const create = async (req, res, next) => {
       message: student ? `Saved ✅ — linked to ${student.name}'s account (re-join talk)` : "Saved ✅",
       admission: row(a.toObject()),
     });
-  } catch (e) {
-    next(e);
   }
 };
 

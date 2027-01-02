@@ -1,3 +1,4 @@
+const { memo } = require("../../utils/memo"); // ⚡ tiny shared cache
 const Test = require("../../Models/test");
 const Result = require("../../Models/result");
 const User = require("../../Models/users");
@@ -19,6 +20,9 @@ const versionOf = (test) => {
   const d = test && (test.publishedAt || test.createdAt || test.updatedAt);
   return d ? new Date(d).getTime() : 0;
 };
+
+/** one attempt per student per published test version (unique in the database) */
+const attemptKeyOf = (userId, language, stage, test) => `${userId}|${language}|${stage}|${versionOf(test)}`;
 
 // Did this student already finish THIS version of the test?
 // Results saved before versions existed count if they were made after the test was published.
@@ -243,7 +247,10 @@ const getTestOverview = async (req, res) => {
     const language = normLanguage(req.query.language) || "English";
     const userId = req.user ? String(req.user._id) : req.query.userId;
 
-    const tests = await Test.find({ language }).select("stage isActive durationMinutes questions._id publishedAt createdAt").lean();
+    // ⚡ the tests list is the SAME for every student → read it once per 20 s, not once per student
+    const tests = await memo(`tests|${language}`, 20 * 1000, () =>
+      Test.find({ language }).select("stage isActive durationMinutes questions._id publishedAt createdAt").lean()
+    );
     const results = isValidId(userId)
       ? await Result.find({ userId, language }).sort({ completedAt: -1 }).lean()
       : [];
@@ -411,18 +418,35 @@ const submitTest = async (req, res) => {
       if (q && q.correctOptionIndex === selectedIndex) score++;
     }
 
-    const result = await Result.create({
-      userId,
-      userName: user.name,
-      userPhone: user.phone,
-      userMode: user.mode || "offline",
-      language,
-      stage,
-      score,
-      totalQuestions: test.questions.length,
-      answers: cleanAnswers,
-      testVersion: versionOf(test),
-    });
+    // 🔁 two taps at the same moment both pass the "already submitted?" check above →
+    //    attemptKey is UNIQUE in the database, so only the first one is saved
+    let result;
+    try {
+      result = await Result.create({
+        userId,
+        userName: user.name,
+        userPhone: user.phone,
+        userMode: user.mode || "offline",
+        language,
+        stage,
+        score,
+        totalQuestions: test.questions.length,
+        answers: cleanAnswers,
+        testVersion: versionOf(test),
+        attemptKey: attemptKeyOf(userId, language, stage, test),
+      });
+    } catch (e) {
+      if (!e || e.code !== 11000) throw e;
+      const first = await resultForVersion(userId, language, stage, test);
+      return res.status(200).json({
+        message: "Test already submitted",
+        alreadySubmitted: true,
+        score: first ? first.score : score,
+        total: first ? first.totalQuestions : test.questions.length,
+        result: first ? withCreatedAt(first) : null,
+        ...(first ? reviewPayload(test, first) : {}),
+      });
+    }
 
     res.status(200).json({
       message: "Test submitted successfully",

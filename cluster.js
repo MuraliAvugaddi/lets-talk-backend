@@ -33,7 +33,7 @@ if (!cluster.isPrimary) {
   let stopping = false;
 
   const fork = (leader) => {
-    const w = cluster.fork({ CRON_LEADER: leader ? "1" : "0" });
+    const w = cluster.fork({ CRON_LEADER: leader ? "1" : "0", WORKERS: String(count) }); // WORKERS → Traffic screen
     if (leader) leaderId = w.id;
     return w;
   };
